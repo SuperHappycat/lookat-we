@@ -1,0 +1,58 @@
+{
+  "name": "lookat-we",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Framework-free, in-browser horizontal gaze tracking (left / center / right) built on MediaPipe Face Landmarker.",
+  "license": "MIT",
+  "type": "module",
+  "main": "./dist/index.js",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./worker": {
+      "types": "./dist/worker.d.ts",
+      "import": "./dist/worker.js"
+    }
+  },
+  "files": [
+    "dist",
+    "LICENSE",
+    "README.md"
+  ],
+  "sideEffects": false,
+  "scripts": {
+    "build": "tsup",
+    "dev": "tsup --watch",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc --noEmit"
+  },
+  "peerDependencies": {
+    "@mediapipe/tasks-vision": "^1.1.0"
+  },
+  "devDependencies": {
+    "@mediapipe/tasks-vision": "^1.1.0",
+    "tsup": "^8.3.5",
+    "typescript": "^5.7.2",
+    "vitest": "^2.1.8"
+  },
+  "keywords": [
+    "gaze-tracking",
+    "eye-tracking",
+    "mediapipe",
+    "webcam",
+    "computer-vision",
+    "browser"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/SuperHappycat/lookat-we.git"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
