@@ -1,7 +1,6 @@
 {
   "name": "lookat-we",
   "version": "0.1.0",
-  "private": true,
   "description": "Framework-free, in-browser horizontal gaze tracking (left / center / right) built on MediaPipe Face Landmarker.",
   "license": "MIT",
   "type": "module",
