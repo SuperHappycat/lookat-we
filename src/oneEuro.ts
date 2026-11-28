@@ -22,7 +22,7 @@ export class OneEuroFilter {
   private t: number | null = null;
 
   constructor(options: OneEuroOptions = {}) {
-    this.minCutoff = options.minCutoff ?? 1.2;
+    this.minCutoff = options.minCutoff ?? 0.5;
     this.beta = options.beta ?? 0.6;
     this.dCutoff = options.dCutoff ?? 1.0;
   }
