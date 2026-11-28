@@ -1,88 +1,120 @@
 # lookat-we
 
-In-browser horizontal gaze tracking (left / center / right) from a plain webcam, with no server, no video upload, and no framework dependency.
+Webcam gaze tracking in the browser. It tells you if someone is looking left, center or right. Everything runs in the tab, and the video never leaves the device.
 
-## Install
+![lookat-we demo](docs/demo.gif)
 
 ```sh
-npm install lookat-we @mediapipe/tasks-vision
+npm install lookat-we
 ```
-
-`@mediapipe/tasks-vision` is a peer dependency — you provide the version; `lookat-we` loads the actual MediaPipe runtime (JS + WASM + model) from a configurable URL at runtime, not from your bundle, so it stays out of your bundle size.
-
-## Quickstart
 
 ```ts
 import { createGazeTracker } from "lookat-we";
 
-const tracker = createGazeTracker(); // uses a hidden <video> + getUserMedia()
+const tracker = createGazeTracker();
 
 tracker.on("gaze", ({ direction, x, confidence, t }) => {
   console.log(direction, x, confidence, t); // "left" | "center" | "right"
 });
 
 await tracker.start();
-
-// Optional, but strongly recommended: a ~12 second dot-following step
-// that fits a per-user model. Skip it to run with a rougher, self-
-// calibrating fallback instead.
-const model = await tracker.calibrate(undefined, (point, index, total, phase) => {
-  // draw `point` ({ x, y } fractions of the viewport) on screen yourself
-});
-
-// tracker.stop() releases the camera and the worker when you're done.
+await tracker.calibrate(); // optional, but I recommend it
+// call tracker.stop() when you're done
 ```
 
-See `examples/basic.html` for a full page with a webcam preview, a calibration dot, and a live L/C/R readout.
+Not a medical or diagnostic tool. It only guesses where on the screen someone is looking, left to right, and it is not validated for clinical use.
 
-## API
+## Why I made this
 
-### `createGazeTracker(options?)`
-
-```ts
-interface GazeTrackerOptions {
-  video?: HTMLVideoElement;           // reuse an existing <video>; otherwise one is created
-  assetBase?: string | Partial<AssetBase>; // where to load MediaPipe's JS/WASM/model from
-  smoothing?: { minCutoff?: number; beta?: number; dCutoff?: number }; // One-Euro filter tuning
-}
-```
-
-Returns a `GazeTracker`:
-
-- `start(): Promise<void>` — loads the model, opens the webcam (unless you passed a `video` with its own stream already attached), starts the frame pump.
-- `stop(): void` — stops the pump, releases the camera, terminates the worker.
-- `calibrate(points?, onPoint?): Promise<CalibrationModel | null>` — runs the calibration dot sequence (`points` defaults to an 8-point sequence) and fits a per-user model. Call `onPoint(point, index, total, phase)` to draw the dot; `phase` is `"settle"` or `"capture"`. Returns `null` if too few usable frames were captured.
-- `on("gaze", handler): () => void` — subscribes to classified samples; call the returned function to unsubscribe.
-- `getStatus(): { status: "loading" | "ready" | "error"; error: string | null }`
-
-Each `gaze` event is `{ direction: "left" | "center" | "right", x: number, confidence: number, t: number }`. `x` is the estimated horizontal gaze position, 0 = screen left edge, 1 = right edge.
-
-### Lower-level pieces
-
-Also exported, if you want to build your own pipeline instead of `createGazeTracker`: `fitCalibration`, `isCalibrationGood`, `classify`, `OneEuroFilter`, `resolveAssetBase`, `DEFAULT_CALIBRATION_TARGETS`, `runCalibrationSequence`, and the shared types (`GazeFeatures`, `CalibrationModel`, `AssetBase`, ...).
+I needed left/center/right gaze in the browser for my project LookAtMe. The main option was WebGazer, but it is GPL and not officially maintained anymore. So my coach noppakron175 and I pulled the tracker out of my project and put it under MIT.
 
 ## How it works
 
-1. A Web Worker (`worker.js`, loaded with `new URL("./worker.js", import.meta.url)` so any bundler places it correctly) runs [MediaPipe's Face Landmarker](https://ai.google.dev/edge/mediapipe/solutions/vision/face_landmarker): 478 face landmarks, including the irises, plus eye-look / blink blendshapes — on whichever of GPU or CPU benchmarks faster on the current device.
-2. Per frame, the worker derives three features: iris position between the eye corners (averaged over both eyes), the model's own eye-look blendshapes, and a head-yaw proxy from the nose offset.
-3. Those features are mapped to a horizontal screen position — either by a per-user calibration model (ridge regression fit during `calibrate()`), or a self-calibrating fallback that stretches the observed range of the raw signal over a run.
-4. A [One-Euro filter](https://cristal.univ-lille.fr/~casiez/1euro/) smooths that position (low jitter at rest, low lag when gaze actually moves).
-5. The smoothed position is classified into Left / Center / Right with hysteresis around the 36% / 64% boundaries, so it doesn't flicker right at the edge.
+1. A Web Worker runs [MediaPipe Face Landmarker](https://ai.google.dev/edge/mediapipe/solutions/vision/face_landmarker) on each frame. It gives 478 face points (the irises too) plus eye-look and blink scores. It tests GPU and CPU at start and uses the faster one.
+2. Each frame becomes a few numbers: where the iris sits between the eye corners, the eye-look scores, and how much the head is turned.
+3. Those numbers become a horizontal screen position. After `calibrate()` it uses a small ridge regression fit to you. Without calibration it stretches the range it has seen so far.
+4. A [One-Euro filter](https://cristal.univ-lille.fr/~casiez/1euro/) ([Casiez, Roussel & Vogel, 2012](https://dl.acm.org/doi/10.1145/2207676.2208639)) smooths the position, so it stays steady when your eyes are still and doesn't lag when they move.
+5. The position is split at 36% and 64% of the screen into left / center / right, with a little hysteresis so it doesn't flicker at the edge.
 
-The main thread only ever sends `ImageBitmap` frames to the worker and receives classified samples back — no pixel data is read back onto the main thread, and nothing is sent off-device.
+The main thread only sends frames to the worker and gets results back. No pixels come back, and nothing is uploaded.
 
-## Limitations
+## API
 
-- **Horizontal only (v0.1).** This tracks left / center / right; there is no vertical (up/down) gaze estimation. That may come later, but it isn't here.
-- **Needs a face, reasonably lit, roughly facing the camera.** No face, a blink, or extreme head turn reports `eyesDetected: false` or drops the frame (no `gaze` event fires for it).
-- **Calibration matters.** The uncalibrated fallback works, but accuracy and confidence are both meaningfully better after a ~12 second `calibrate()` run, and it's per-person (re-run it if someone else sits down, or the camera moves).
-- **One face at a time**, and it assumes a single primary viewer in frame.
-- **Not a medical device.** This is a general-purpose horizontal gaze estimator. It is not validated for, and must not be used for, clinical screening, diagnosis, or any medical decision-making.
+```ts
+// createGazeTracker(options?: GazeTrackerOptions)
+interface GazeTrackerOptions {
+  video?: HTMLVideoElement;                // use your own <video>; otherwise one is created
+  assetBase?: string | Partial<AssetBase>; // where to load MediaPipe from (see below)
+  smoothing?: { minCutoff?: number; beta?: number; dCutoff?: number }; // defaults 0.5, 0.6, 1.0
+  landmarks?: boolean;                     // also send face points (see below)
+}
+```
 
-## Credit
+- `start()` loads the model, opens the webcam (unless your `video` already has a stream) and starts reading frames.
+- `stop()` stops reading frames, releases the camera and ends the worker.
+- `calibrate(points?, onPoint?)` shows a dot at 8 spots, about 1.7 seconds each, and fits a model for you. Pass `onPoint(point, index, total, phase)` to draw the dot yourself (`phase` is `"settle"` or `"capture"`). It returns `null` if it didn't get enough good frames. Then try again or keep going without it.
+- `on("gaze", handler)` and `on("landmarks", handler)` subscribe to events. Each returns a function that unsubscribes.
+- `getStatus()` returns `{ status: "loading" | "ready" | "error", error: string | null }`.
 
-Extracted and generalized from the gaze-tracking pipeline originally built for the [LookAtMe](https://lookatme.online) project by [noppakron175](https://github.com/noppakron175), with the proprietary scoring, risk-assessment, and clinical-intake code left behind — this package is the reusable vision layer underneath it, not the screening tool itself.
+A `gaze` event is `{ direction, x, confidence, t }`. `x` goes from 0 (left edge of the screen) to 1 (right edge). `confidence` is 0.2 to 1.0, lower without calibration or near a blink. `t` is seconds on the worker's clock, not wall-clock time.
 
-## License
+For smoothing: lower `minCutoff` is steadier but slower, and higher `beta` follows fast movement better but shakes more.
 
-MIT — see [LICENSE](./LICENSE).
+The lower-level pieces are exported too, if you want your own pipeline: `fitCalibration`, `isCalibrationGood`, `classify`, `OneEuroFilter`, `resolveAssetBase`, `runCalibrationSequence`, `DEFAULT_CALIBRATION_TARGETS`, `DEFAULT_CALIBRATION_TIMING` and the types.
+
+## Face points (`landmarks`)
+
+This is off by default. Turn it on and you get all 478 face points every frame, as a `Float32Array` of x, y pairs: `[x0, y0, x1, y1, ...]`, each value 0 to 1. The points are in camera coordinates, not mirrored, so flip x with `1 - x` for a mirror view. You get a new array every frame, so don't keep it after the callback.
+
+The demo uses this to draw a face mesh instead of showing the video:
+
+```js
+const tracker = createGazeTracker({ video, landmarks: true });
+
+tracker.on("landmarks", (points) => {
+  canvas.width = canvas.clientWidth;
+  canvas.height = canvas.clientHeight;
+  ctx.fillStyle = "#A7C71D";
+  for (let i = 0; i < points.length; i += 2) {
+    ctx.fillRect((1 - points[i]) * canvas.width, points[i + 1] * canvas.height, 2, 2);
+  }
+});
+```
+
+## Hosting the MediaPipe files
+
+By default the worker loads MediaPipe from its official CDN, so it works with no setup. For production I'd host the files yourself: copy `vision_bundle.mjs` and `wasm/vision_wasm_module_internal.{js,wasm}` from `node_modules/@mediapipe/tasks-vision` into a folder like `public/mediapipe/`, put a Face Landmarker model there as `face_landmarker.task`, and pass `assetBase: "/mediapipe"`. You can also pass a partial `AssetBase` to change just one URL, like the model.
+
+## lookat-we and WebGazer.js
+
+[WebGazer.js](https://webgazer.cs.brown.edu/) is the best-known gaze library for the browser, and it does more than this one.
+
+| | lookat-we | WebGazer.js |
+|---|---|---|
+| Output | Left / center / right only | Full x, y gaze point |
+| Calibration | A dot sequence you run, or none (lower confidence) | Calibrates itself from clicks and cursor movement |
+| License | MIT | GPLv3 (LGPLv3 for companies valued under $1M) |
+| Maintenance | New, I'm still working on it | Official maintenance has ended |
+
+If you need the full x, y point, use WebGazer. If left/center/right is enough and you want MIT, this might fit.
+
+## Limits
+
+- Horizontal only for now. Up/down is next (v0.2).
+- It needs one face in decent light, mostly facing the camera. If it can't see the eyes (no face, a blink, a big head turn), that frame gives no gaze event. Backlight makes it worse fast.
+- I haven't tested it much with glasses. Reflections can hurt iris tracking.
+- It works without calibration, but it's a lot better after `calibrate()`. Calibration is per person, so run it again if someone else sits down or the camera moves.
+
+## Development
+
+To try the demo, run `npx serve .` and open `/examples/basic.html`.
+
+```sh
+bun run test       # vitest
+bun run build      # tsup
+bun run typecheck  # tsc --noEmit
+```
+
+## License and credits
+
+MIT, see [LICENSE](./LICENSE). Made by [Nate](https://github.com/SuperHappycat) and [noppakron175](https://github.com/noppakron175), extracted from my project LookAtMe.
