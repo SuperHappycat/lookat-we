@@ -1,7 +1,7 @@
 /**
  * src/oneEuro.ts
  * ==============
- * One-Euro filter (Casiez, Pietriga & Beaudouin-Lafon, 2012): low jitter
+ * One-Euro filter (Casiez, Roussel & Vogel, 2012): low jitter
  * at rest, low lag when the tracked value actually moves. Used to smooth
  * the raw per-frame horizontal gaze estimate before it is classified into
  * Left / Center / Right.
