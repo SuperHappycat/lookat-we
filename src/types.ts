@@ -71,7 +71,17 @@ export interface SmoothingOptions {
 // ---- worker <-> main-thread message protocol ------------------------------
 
 export type WorkerInboundMessage =
-  | { type: "init"; assetBase: AssetBase; delegate: "auto" | "GPU" | "CPU"; smoothing?: SmoothingOptions }
+  | {
+      type: "init";
+      assetBase: AssetBase;
+      delegate: "auto" | "GPU" | "CPU";
+      smoothing?: SmoothingOptions;
+      /** When true, every "result" message also carries packed face-mesh
+       * landmarks (see WorkerOutboundMessage's "result" variant). Default
+       * false -- opt in only if you need them, since packing + transferring
+       * them has a (small) per-frame cost. */
+      landmarks?: boolean;
+    }
   | { type: "reset" }
   | { type: "setCalibration"; calibration: CalibrationModel | null }
   | { type: "frame"; bitmap: ImageBitmap };
@@ -80,7 +90,28 @@ export type WorkerOutboundMessage =
   | { type: "ready"; delegate: "GPU" | "CPU"; warmupMs: number; bench: { gpuMs?: number; cpuMs?: number } }
   | { type: "error"; message: string }
   | { type: "skipped" }
-  | { type: "result"; sample: GazeSample; features: GazeFeatures | null; inferenceMs: number };
+  | {
+      type: "result";
+      sample: GazeSample;
+      features: GazeFeatures | null;
+      /**
+       * Present only when `init`'s `landmarks` option was true and a face
+       * was detected. All 478 MediaPipe face-mesh landmarks, packed as
+       * normalized x/y pairs: [x0, y0, x1, y1, ...] (length 956), x and y
+       * each 0..1. Z is dropped.
+       *
+       * Points are in unmirrored camera coordinates: as in the raw camera
+       * image (and unlike a typical mirrored webcam preview), the
+       * subject's right eye appears on the image's left -- see
+       * core.ts's extractFeatures doc comment.
+       *
+       * Transferred (not copied) from the worker, so it's a fresh
+       * ArrayBuffer every frame -- don't retain a reference past the
+       * current callback.
+       */
+      landmarks?: Float32Array;
+      inferenceMs: number;
+    };
 
 /** Alias kept for readability at call sites that only ever receive
  * worker -> main messages. */

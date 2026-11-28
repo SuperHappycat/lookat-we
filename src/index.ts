@@ -37,6 +37,20 @@ export interface GazeEvent {
 
 export type GazeEventHandler = (event: GazeEvent) => void;
 
+/**
+ * Normalized x/y pairs for all 478 MediaPipe face-mesh landmarks, packed
+ * as [x0, y0, x1, y1, ...] (length 956), x and y each 0..1. Z is dropped.
+ *
+ * Points are in unmirrored camera coordinates: as in the raw camera
+ * image (and unlike a typical mirrored webcam preview), the subject's
+ * right eye appears on the image's left -- see core.ts's extractFeatures
+ * doc comment.
+ *
+ * A fresh Float32Array every call (transferred from the worker, not
+ * copied) -- don't retain a reference past the current callback.
+ */
+export type LandmarksEventHandler = (points: Float32Array) => void;
+
 export interface GazeTrackerOptions {
   /** An existing <video> element to read frames from (e.g. one you
    * already show as a webcam preview). If omitted, a hidden <video> is
@@ -47,6 +61,11 @@ export interface GazeTrackerOptions {
   assetBase?: string | Partial<AssetBase>;
   /** One-Euro filter tuning for the smoothing stage. */
   smoothing?: SmoothingOptions;
+  /** When true, the worker also computes and posts per-frame face-mesh
+   * landmarks, delivered via `on("landmarks", ...)` (see
+   * LandmarksEventHandler). Default false -- when omitted/false, nothing
+   * extra is computed or sent. */
+  landmarks?: boolean;
 }
 
 export interface GazeTracker {
@@ -69,12 +88,20 @@ export interface GazeTracker {
   ): Promise<CalibrationModel | null>;
   /** Subscribes to classified gaze samples. Returns an unsubscribe function. */
   on(event: "gaze", handler: GazeEventHandler): () => void;
+  /** Subscribes to per-frame face-mesh landmarks. Only fires when the
+   * `landmarks` tracker option is true. Returns an unsubscribe function. */
+  on(event: "landmarks", handler: LandmarksEventHandler): () => void;
   getStatus(): { status: WorkerStatus; error: string | null };
 }
 
 export function createGazeTracker(options: GazeTrackerOptions = {}): GazeTracker {
-  const client = new GazeWorkerClient({ assetBase: options.assetBase, smoothing: options.smoothing });
+  const client = new GazeWorkerClient({
+    assetBase: options.assetBase,
+    smoothing: options.smoothing,
+    landmarks: options.landmarks,
+  });
   const gazeListeners = new Set<GazeEventHandler>();
+  const landmarksListeners = new Set<LandmarksEventHandler>();
 
   let video: HTMLVideoElement | null = options.video ?? null;
   let ownsVideo = false;
@@ -83,6 +110,7 @@ export function createGazeTracker(options: GazeTrackerOptions = {}): GazeTracker
 
   client.subscribe((msg) => {
     if (msg.type !== "result") return;
+    if (msg.landmarks) landmarksListeners.forEach((handler) => handler(msg.landmarks!));
     const { sample } = msg;
     if (!sample.eyesDetected || sample.direction === "Unknown" || sample.screenX === null) return;
     const event: GazeEvent = {
@@ -144,9 +172,17 @@ export function createGazeTracker(options: GazeTrackerOptions = {}): GazeTracker
     return model;
   }
 
-  function on(_event: "gaze", handler: GazeEventHandler): () => void {
-    gazeListeners.add(handler);
-    return () => gazeListeners.delete(handler);
+  function on(event: "gaze", handler: GazeEventHandler): () => void;
+  function on(event: "landmarks", handler: LandmarksEventHandler): () => void;
+  function on(event: "gaze" | "landmarks", handler: GazeEventHandler | LandmarksEventHandler): () => void {
+    if (event === "landmarks") {
+      const h = handler as LandmarksEventHandler;
+      landmarksListeners.add(h);
+      return () => landmarksListeners.delete(h);
+    }
+    const h = handler as GazeEventHandler;
+    gazeListeners.add(h);
+    return () => gazeListeners.delete(h);
   }
 
   return { start, stop, calibrate, on, getStatus: () => client.getStatus() };

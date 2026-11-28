@@ -87,6 +87,25 @@ export function featuresToVector(f: GazeFeatures): number[] {
 }
 
 /**
+ * Packs face-mesh landmarks into a flat, transferable buffer of
+ * normalized x/y pairs: [x0, y0, x1, y1, ...] (z is dropped -- unused by
+ * the gaze pipeline and unneeded for a 2D face-mesh rendering).
+ *
+ * Points are in unmirrored camera coordinates, the same space `lm` is
+ * already in: see extractFeatures's doc comment above (the subject's
+ * right eye appears on the image's left).
+ */
+export function packLandmarksXY(lm: Landmark[]): Float32Array {
+  const out = new Float32Array(lm.length * 2);
+  for (let i = 0; i < lm.length; i++) {
+    const p = lm[i]!;
+    out[i * 2] = p.x;
+    out[i * 2 + 1] = p.y;
+  }
+  return out;
+}
+
+/**
  * Predicts the raw (pre-smoothing) horizontal screen fraction from a
  * fitted calibration model. This is the single copy of what used to be
  * duplicated by hand between the worker and the calibration fitter.

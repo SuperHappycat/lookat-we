@@ -29,6 +29,7 @@ import {
   classify,
   extractFeatures,
   HYSTERESIS,
+  packLandmarksXY,
   predict,
   predictUncalibrated,
   type ObservedRange,
@@ -47,6 +48,7 @@ let delegate: "GPU" | "CPU" | null = null;
 let calibration: CalibrationModel | null = null;
 let busy = false;
 let smoothingOptions: SmoothingOptions | undefined;
+let landmarksEnabled = false;
 
 class GazeState {
   filter: OneEuroFilter;
@@ -156,6 +158,9 @@ async function init(base: AssetBase, delegatePref: "auto" | "GPU" | "CPU"): Prom
 interface FrameResult {
   sample: GazeSample;
   features: ReturnType<typeof extractFeatures> | null;
+  /** Only set when `landmarksEnabled` and a face was detected -- see
+   * WorkerOutboundMessage's "result" variant in src/types.ts. */
+  landmarks?: Float32Array;
   inferenceMs: number;
 }
 
@@ -174,11 +179,14 @@ function processFrame(bitmap: ImageBitmap): FrameResult {
     };
   }
 
+  const landmarks = landmarksEnabled ? packLandmarksXY(lm) : undefined;
+
   const features = extractFeatures(lm, result.faceBlendshapes?.[0]?.categories ?? []);
   if (features.blink > BLINK_THRESHOLD) {
     return {
       sample: { timestamp: now, direction: "Unknown", screenX: null, eyesDetected: true, confidence: 0.2 },
       features,
+      landmarks,
       inferenceMs,
     };
   }
@@ -196,6 +204,7 @@ function processFrame(bitmap: ImageBitmap): FrameResult {
       confidence: calibration ? 1.0 : 0.6,
     },
     features,
+    landmarks,
     inferenceMs,
   };
 }
@@ -205,6 +214,7 @@ self.onmessage = async (e: MessageEvent<WorkerInboundMessage>) => {
 
   if (msg.type === "init") {
     smoothingOptions = msg.smoothing;
+    landmarksEnabled = msg.landmarks ?? false;
     try {
       const { warmupMs, bench } = await init(msg.assetBase, msg.delegate ?? "auto");
       self.postMessage({ type: "ready", delegate, warmupMs, bench });
@@ -234,7 +244,15 @@ self.onmessage = async (e: MessageEvent<WorkerInboundMessage>) => {
     }
     busy = true;
     try {
-      self.postMessage({ type: "result", ...processFrame(bitmap) });
+      const result = processFrame(bitmap);
+      // `lib` has no "webworker", so `self` types as Window and its
+      // 2-arg postMessage overload expects a targetOrigin, not a
+      // transfer list -- cast to the real (DedicatedWorkerGlobalScope)
+      // signature for this one transferring call.
+      (self.postMessage as (message: unknown, transfer?: Transferable[]) => void)(
+        { type: "result", ...result },
+        result.landmarks ? [result.landmarks.buffer] : [],
+      );
     } catch (err) {
       self.postMessage({ type: "error", message: err instanceof Error ? err.message : String(err) });
     } finally {

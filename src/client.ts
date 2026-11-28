@@ -137,6 +137,10 @@ export interface GazeWorkerClientOptions {
   /** localStorage key used to persist the tuned tier/delegate across
    * runs. Override if you run more than one tracker on the same origin. */
   storageKey?: string;
+  /** When true, the worker also packs and posts per-frame face-mesh
+   * landmarks (see WorkerOutboundMessage's "result" variant). Default
+   * false. */
+  landmarks?: boolean;
 }
 
 type Listener = (msg: WorkerOutboundMessage) => void;
@@ -155,12 +159,14 @@ export class GazeWorkerClient {
   private readonly assetBase: AssetBase;
   private readonly smoothing: SmoothingOptions | undefined;
   private readonly storageKey: string;
+  private readonly landmarks: boolean;
 
   constructor(options: GazeWorkerClientOptions = {}) {
     this.assetBase = resolveAssetBase(options.assetBase);
     this.smoothing = options.smoothing;
     this.storageKey = options.storageKey ?? "lookat-we:perf-profile";
     this.profile = loadProfile(this.storageKey);
+    this.landmarks = options.landmarks ?? false;
   }
 
   private emit(msg: WorkerOutboundMessage): void {
@@ -199,7 +205,13 @@ export class GazeWorkerClient {
       this.initError = event.message || "The vision worker failed to start.";
       this.emit({ type: "error", message: this.initError });
     };
-    w.postMessage({ type: "init", assetBase: this.assetBase, delegate: prof.delegate, smoothing: this.smoothing });
+    w.postMessage({
+      type: "init",
+      assetBase: this.assetBase,
+      delegate: prof.delegate,
+      smoothing: this.smoothing,
+      landmarks: this.landmarks,
+    });
     return w;
   }
 
