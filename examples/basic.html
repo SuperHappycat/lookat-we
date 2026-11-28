@@ -20,7 +20,10 @@
         transform: scaleX(-1); /* mirror the preview only; tracking math is unmirrored */
         display: block;
         margin: 0 auto;
+        opacity: 0;
       }
+      #stage { position: relative; max-width: 480px; margin: 0 auto; }
+      #mesh { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: 8px; background: #111; }
       button {
         font-size: 1rem;
         padding: 0.5rem 1rem;
@@ -54,7 +57,11 @@
       the page.
     </p>
 
-    <video id="preview" autoplay muted playsinline></video>
+    <div id="stage">
+  <video id="preview" autoplay muted playsinline></video>
+  <canvas id="mesh"></canvas>
+</div>
+
     <div id="status">Not started.</div>
     <div>
       <button id="startBtn">Start camera</button>
@@ -78,8 +85,20 @@
       const calibrateBtn = document.getElementById("calibrateBtn");
       const stopBtn = document.getElementById("stopBtn");
 
-      const tracker = createGazeTracker({ video });
+      const tracker = createGazeTracker({ video, landmarks: true });
+      const canvas = document.getElementById("mesh");
+      const ctx = canvas.getContext("2d");
 
+      tracker.on("landmarks", (points) => {
+      canvas.width = canvas.clientWidth;
+      canvas.height = canvas.clientHeight;
+      ctx.fillStyle = "#A7C71D";
+      for (let i = 0; i < points.length; i += 2) {
+         const x = (1 - points[i]) * canvas.width;
+         const y = points[i + 1] * canvas.height;
+         ctx.fillRect(x, y, 2, 2);
+      }
+});
       tracker.on("gaze", ({ direction, confidence }) => {
         directionEl.textContent = `${direction.toUpperCase()}  (confidence ${(confidence * 100).toFixed(0)}%)`;
       });
