@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>lookat-we — basic demo</title>
+    <style>
+      body {
+        font-family: system-ui, sans-serif;
+        max-width: 720px;
+        margin: 2rem auto;
+        padding: 0 1rem;
+        color: #1a1a1a;
+      }
+      video {
+        width: 100%;
+        max-width: 480px;
+        border-radius: 8px;
+        background: #000;
+        transform: scaleX(-1); /* mirror the preview only; tracking math is unmirrored */
+      }
+      button {
+        font-size: 1rem;
+        padding: 0.5rem 1rem;
+        margin: 0.5rem 0.5rem 0.5rem 0;
+      }
+      #direction {
+        font-size: 3rem;
+        font-weight: 700;
+        margin: 1rem 0;
+      }
+      #dot {
+        position: fixed;
+        width: 20px;
+        height: 20px;
+        border-radius: 50%;
+        background: crimson;
+        transform: translate(-50%, -50%);
+        display: none;
+        transition: left 0.1s linear, top 0.1s linear;
+      }
+      #status {
+        color: #666;
+        font-size: 0.9rem;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>lookat-we — basic demo</h1>
+    <p>
+      Horizontal gaze tracking (left / center / right) running entirely in this browser tab. No video leaves
+      the page.
+    </p>
+
+    <video id="preview" autoplay muted playsinline></video>
+    <div id="status">Not started.</div>
+    <div>
+      <button id="startBtn">Start camera</button>
+      <button id="calibrateBtn" disabled>Calibrate</button>
+      <button id="stopBtn" disabled>Stop</button>
+    </div>
+
+    <div id="direction">—</div>
+    <div id="dot"></div>
+
+    <script type="module">
+      // Adjust this path if you copy the demo elsewhere; it points at the
+      // built package output (run `npm run build` / `bun run build` first).
+      import { createGazeTracker } from "../dist/index.js";
+
+      const video = document.getElementById("preview");
+      const statusEl = document.getElementById("status");
+      const directionEl = document.getElementById("direction");
+      const dotEl = document.getElementById("dot");
+      const startBtn = document.getElementById("startBtn");
+      const calibrateBtn = document.getElementById("calibrateBtn");
+      const stopBtn = document.getElementById("stopBtn");
+
+      const tracker = createGazeTracker({ video });
+
+      tracker.on("gaze", ({ direction, confidence }) => {
+        directionEl.textContent = `${direction.toUpperCase()}  (confidence ${(confidence * 100).toFixed(0)}%)`;
+      });
+
+      startBtn.addEventListener("click", async () => {
+        startBtn.disabled = true;
+        statusEl.textContent = "Loading model + starting camera...";
+        try {
+          await tracker.start();
+          statusEl.textContent = "Tracking (uncalibrated) -- calibrate for best accuracy.";
+          calibrateBtn.disabled = false;
+          stopBtn.disabled = false;
+        } catch (err) {
+          statusEl.textContent = `Failed to start: ${err.message ?? err}`;
+          startBtn.disabled = false;
+        }
+      });
+
+      calibrateBtn.addEventListener("click", async () => {
+        calibrateBtn.disabled = true;
+        statusEl.textContent = "Calibrating -- follow the red dot with your eyes...";
+        dotEl.style.display = "block";
+
+        const model = await tracker.calibrate(undefined, (point, index, total, phase) => {
+          dotEl.style.left = `${point.x * 100}vw`;
+          dotEl.style.top = `${point.y * 100}vh`;
+          statusEl.textContent = `Calibrating (${index + 1}/${total}) -- ${phase === "capture" ? "hold still" : "moving"}...`;
+        });
+
+        dotEl.style.display = "none";
+        calibrateBtn.disabled = false;
+        if (model) {
+          statusEl.textContent = `Calibrated. Direction accuracy ${(model.directionAccuracy * 100).toFixed(0)}%, R^2 ${model.r2.toFixed(2)}.`;
+        } else {
+          statusEl.textContent = "Calibration didn't collect enough usable frames -- try again with better lighting.";
+        }
+      });
+
+      stopBtn.addEventListener("click", () => {
+        tracker.stop();
+        statusEl.textContent = "Stopped.";
+        directionEl.textContent = "—";
+        startBtn.disabled = false;
+        calibrateBtn.disabled = true;
+        stopBtn.disabled = true;
+      });
+    </script>
+  </body>
+</html>
