@@ -80,6 +80,25 @@ describe("createGazeTracker start/stop", () => {
     expect(video.srcObject).toBeNull();
   });
 
+  it("stop() ends an in-flight calibration instead of letting it run on", async () => {
+    vi.useFakeTimers();
+    try {
+      const tracker = createGazeTracker({ video: fakeVideo() });
+      await tracker.start();
+      const onPoint = vi.fn();
+      const result = tracker.calibrate(undefined, onPoint);
+      tracker.stop();
+
+      // One settle period is enough for the sequence to notice; a full
+      // uninterrupted run would need every point's settle + capture.
+      await vi.advanceTimersByTimeAsync(1000);
+      await expect(result).resolves.toBeNull();
+      expect(onPoint).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("leaves a caller-supplied stream alone", async () => {
     const own = fakeStream(99);
     const video = fakeVideo();
