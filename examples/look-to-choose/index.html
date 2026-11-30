@@ -147,7 +147,7 @@
         color: var(--muted);
         font-size: clamp(0.8rem, 1.5vw, 1rem);
       }
-      #backRing {
+      #restRing {
         --p: 0;
         width: clamp(3rem, 8vw, 5.5rem);
         aspect-ratio: 1;
@@ -156,15 +156,16 @@
         display: grid;
         place-items: center;
       }
-      #backRing::after {
+      #restRing::after {
         content: "";
         width: 68%;
         aspect-ratio: 1;
         border-radius: 50%;
         background: var(--bg);
       }
-      #backRing[hidden] { display: none; }
+      #restRing[hidden] { display: none; }
       #middleText { max-width: 12rem; }
+      #middleBtn { font-size: 0.9rem; padding: 0.4rem 0.6rem; max-width: 100%; overflow-wrap: anywhere; }
       #middleText strong { color: var(--text); }
 
       #history { font-size: 0.95rem; color: var(--muted); margin: 0; min-height: 1.4em; }
@@ -244,7 +245,8 @@
       kbd { border: 1px solid var(--line); border-radius: 4px; padding: 0 0.3rem; font-size: 0.85em; }
 
       @media (max-width: 560px) {
-        .panels { grid-template-columns: 1fr 3.25rem 1fr; gap: 0.4rem; min-height: 13rem; }
+        .panels { grid-template-columns: 1fr 4.5rem 1fr; gap: 0.4rem; min-height: 13rem; }
+        #middleBtn { font-size: 0.75rem; padding: 0.35rem 0.3rem; }
         .panel { padding: 0.5rem 0.35rem 1.9rem; border-width: 3px; border-radius: 12px; }
         .panel .kind { display: none; }
         #middleText { display: none; }
@@ -286,8 +288,9 @@
           <div class="bar"></div>
         </section>
         <div class="middle">
-          <div id="backRing" hidden></div>
+          <div id="restRing" hidden></div>
           <div id="middleText"></div>
+          <button id="middleBtn" type="button"></button>
         </div>
         <section class="panel" id="panelRight" data-side="right" aria-label="Right choice">
           <div class="fill"></div>
@@ -302,9 +305,11 @@
 
     <footer>
       <p>
-        Look at a side and hold your gaze there until the bar fills to choose it. Look back to the middle to
-        rest. Keyboard: hold <kbd>←</kbd> or <kbd>→</kbd> to choose, <kbd>↓</kbd> or <kbd>Space</kbd> for the
-        middle, <kbd>Esc</kbd> to go back. You can also press and hold a panel.
+        Look at Yes or No and hold your gaze there until the bar fills: it's said out loud. For more phrases,
+        glance at either side, then rest your eyes in the middle until the ring fills. Inside, resting in the
+        middle goes back a step. Keyboard: hold <kbd>←</kbd> or <kbd>→</kbd> to choose, hold <kbd>↓</kbd> or
+        <kbd>Space</kbd> to rest in the middle, <kbd>Esc</kbd> to go back. You can also press and hold a panel,
+        or tap the button in the middle.
       </p>
       <p>
         This is a demo of what the <a href="https://github.com/SuperHappycat/lookat-we">lookat-we</a> library can
@@ -360,6 +365,7 @@
       import { createGazeTracker } from "../../dist/index.js";
       import { createDwellSelector } from "./dwell.js";
       import {
+        CENTER,
         DEFAULT_TREE,
         DWELL_MAX_MS,
         DWELL_MIN_MS,
@@ -386,7 +392,8 @@
       const crumbsEl = $("crumbs");
       const panelsEl = $("panels");
       const panels = { left: $("panelLeft"), right: $("panelRight") };
-      const backRing = $("backRing");
+      const restRing = $("restRing");
+      const middleBtn = $("middleBtn");
       const middleText = $("middleText");
       const historyEl = $("history");
       const spokenEl = $("spoken");
@@ -423,24 +430,20 @@
 
       let settings = loadSettings(getStorage());
       let tree = applyLabels(DEFAULT_TREE, settings.labels);
-      const backMsFor = (dwellMs) => Math.max(4000, 3 * dwellMs);
+      const restMsFor = (dwellMs) => Math.max(4000, 3 * dwellMs);
 
       // ---- board state ----
 
-      let path = []; // child indexes from the root: 0 = left, 1 = right
+      let path = []; // steps from the root: 0 = left, 1 = right, CENTER = "More phrases"
       let speaking = false;
-      let lastState = null;
       const said = []; // most recent first, at most 5
 
       const selector = createDwellSelector({
         dwellMs: settings.dwellMs,
-        backMs: backMsFor(settings.dwellMs),
+        restMs: restMsFor(settings.dwellMs),
         onSelect: choose,
-        onBack: goBack,
-        onChange: (state) => {
-          lastState = state;
-          paintProgress(state);
-        },
+        onRest: restAction,
+        onChange: paintProgress,
       });
 
       function currentNode() {
@@ -458,10 +461,37 @@
         renderBoard();
       }
 
+      /*
+       * Resting the eyes in the middle does two jobs: on Start it opens
+       * "More phrases" (Yes and No stay one dwell away), anywhere deeper it
+       * goes back one level. Left alone, someone who is simply resting
+       * would loop: Start -> More -> back to Start -> More ... every few
+       * seconds.
+       *
+       * The rule that breaks the loop: every time the board lands on Start
+       * (after a phrase is spoken, after stepping back, after settings or
+       * calibration, and on first load), resting no longer opens More until
+       * the person shows they're active: a glance at either side (even too
+       * short to select), a held ↓ / Space, or the "More phrases" button.
+       * So resting on Start never changes anything; resting inside More
+       * walks back to Start and stops there.
+       */
+      function restAction() {
+        if (path.length === 0) openMore();
+        else goBack();
+      }
+
+      function openMore() {
+        if (path.length !== 0) return;
+        path = [CENTER];
+        renderBoard();
+      }
+
       function goBack() {
         if (path.length === 0) return;
         path = path.slice(0, -1);
         renderBoard();
+        if (path.length === 0) selector.suspendRestUntilSide();
       }
 
       function renderBoard() {
@@ -474,7 +504,8 @@
           panel.querySelector(".kind").textContent = isLeaf(child) ? "Says this out loud" : `Then: ${phrasesUnder(child).join(" · ")}`;
           panel.setAttribute("aria-label", `${i === 0 ? "Left" : "Right"}: ${child.label}`);
         });
-        selector.setBackEnabled(path.length > 0);
+        middleBtn.textContent = path.length === 0 ? tree.center.label : "Back";
+        selector.setRestEnabled(true);
         paintProgress(selector.getState());
       }
 
@@ -487,12 +518,14 @@
           panel.querySelector(".bar").style.transform = `scaleX(${p})`;
         }
         panelsEl.classList.toggle("disarmed", !state.armed);
-        const backAvailable = path.length > 0;
-        backRing.hidden = !backAvailable || !state.armed;
-        backRing.style.setProperty("--p", String(state.backProgress));
+        restRing.hidden = !state.restAvailable;
+        restRing.style.setProperty("--p", String(state.restProgress));
+        const onStart = path.length === 0;
+        const more = tree.center.label;
         if (!state.armed) middleText.innerHTML = "<strong>Look back to the middle</strong> to choose again";
-        else if (backAvailable) middleText.textContent = "Rest your eyes here to go back";
-        else middleText.textContent = "Rest your eyes here";
+        else if (!onStart) middleText.textContent = "Rest your eyes here to go back";
+        else if (state.restAvailable) middleText.textContent = `Rest your eyes here for ${more}`;
+        else middleText.textContent = `For ${more}: glance at either side, then rest your eyes here`;
       }
 
       // ---- speech ----
@@ -562,6 +595,9 @@
       function holdManual(direction) {
         manualDir = direction;
         manualReleaseAt = 0;
+        // Holding ↓ / Space is a deliberate "rest", so it may open More
+        // on Start (see restAction's comment).
+        if (direction === "center") selector.allowRest();
       }
 
       function releaseManual() {
@@ -585,6 +621,7 @@
        * back to center first; someone already at center can go straight on. */
       function resumeBoard() {
         selector.reset({ requireCenter: currentDirection() !== "center" });
+        if (path.length === 0) selector.suspendRestUntilSide(); // landed on Start: see restAction
       }
 
       function frame(now) {
@@ -932,7 +969,7 @@
         settings = next;
         tree = applyLabels(DEFAULT_TREE, settings.labels);
         selector.setDwellMs(settings.dwellMs);
-        selector.setBackMs(backMsFor(settings.dwellMs));
+        selector.setRestMs(restMsFor(settings.dwellMs));
         path = [];
         renderBoard();
       }
@@ -964,8 +1001,15 @@
 
       // ---- go ----
 
+      middleBtn.addEventListener("click", () => {
+        if (!boardInteractive()) return;
+        if (path.length === 0) openMore();
+        else goBack();
+      });
+
       syncButtons();
       renderBoard();
+      selector.suspendRestUntilSide(); // first load lands on Start too
       refreshStatus();
     </script>
   </body>
