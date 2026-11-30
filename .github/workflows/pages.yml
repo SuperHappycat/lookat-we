@@ -53,6 +53,19 @@ jobs:
             echo "::error::import path rewrite failed"
             exit 1
           fi
+          # Second demo, published at /lookat-we/look-to-choose/. Same
+          # idea: it lives one level deeper in examples/ (`../../dist/`,
+          # back link `../basic.html`), so rewrite both for the site
+          # layout, where dist/ and the main demo sit one level up.
+          mkdir -p site/look-to-choose
+          cp examples/look-to-choose/*.js site/look-to-choose/
+          sed -e 's#\.\./\.\./dist/index\.js#../dist/index.js#' \
+              -e 's#href="\.\./basic\.html"#href="../"#' \
+              examples/look-to-choose/index.html > site/look-to-choose/index.html
+          if grep -q -e '\.\./\.\./dist/' -e 'basic\.html' site/look-to-choose/index.html; then
+            echo "::error::look-to-choose path rewrite failed"
+            exit 1
+          fi
 
       - name: Configure Pages
         uses: actions/configure-pages@v5
