@@ -6,6 +6,8 @@ Webcam gaze tracking in the browser. It tells you if someone is looking left, ce
 
 **[Try the live demo](https://superhappycat.github.io/lookat-we/)** (needs a webcam)
 
+Second demo: **[look to choose](https://superhappycat.github.io/lookat-we/look-to-choose/)**, a board where you pick phrases with your eyes (hold left or right; works with the keyboard too). Locally it's `/examples/look-to-choose/`.
+
 ![lookat-we demo](docs/demo.gif)
 
 ```sh
