@@ -80,7 +80,8 @@ export interface GazeTracker {
    * `points` defaults to DEFAULT_CALIBRATION_TARGETS; pass `onPoint` to
    * draw the dot (and optionally react to its settle/capture phase).
    * Returns null if too few usable frames were captured -- call again,
-   * or carry on uncalibrated.
+   * or carry on uncalibrated. Also returns null (and installs nothing)
+   * if stop() or another calibrate() call interrupts this one.
    */
   calibrate(
     points?: CalibrationTarget[],
@@ -107,6 +108,9 @@ export function createGazeTracker(options: GazeTrackerOptions = {}): GazeTracker
   let ownsVideo = false;
   let stream: MediaStream | null = null;
   let stopPump: (() => void) | null = null;
+  /** Bumped by stop() and by each calibrate() call, so an in-flight
+   * calibration run can tell it has been superseded. */
+  let calibrationRun = 0;
 
   client.subscribe((msg) => {
     if (msg.type !== "result") return;
@@ -133,16 +137,33 @@ export function createGazeTracker(options: GazeTrackerOptions = {}): GazeTracker
     if (!video.srcObject) {
       stream = await openWebcam();
       video.srcObject = stream;
-      await video.play();
+      try {
+        await video.play();
+      } catch (err) {
+        // Don't leave the camera light on for a stream nobody will read.
+        releaseStream();
+        throw err;
+      }
     }
     stopPump = client.startFramePump(video);
   }
 
+  /** Stops the webcam stream this tracker opened (if any) and detaches it
+   * from the video, so a later start() opens a fresh one instead of
+   * pumping frames from the dead stream. A caller-supplied stream is
+   * left alone. */
+  function releaseStream(): void {
+    if (!stream) return;
+    stream.getTracks().forEach((t) => t.stop());
+    if (video && video.srcObject === stream) video.srcObject = null;
+    stream = null;
+  }
+
   function stop(): void {
+    calibrationRun++;
     stopPump?.();
     stopPump = null;
-    stream?.getTracks().forEach((t) => t.stop());
-    stream = null;
+    releaseStream();
     if (ownsVideo) video = null;
     client.terminate();
   }
@@ -153,6 +174,8 @@ export function createGazeTracker(options: GazeTrackerOptions = {}): GazeTracker
   ): Promise<CalibrationModel | null> {
     // Collect raw features without a previous calibration's influence on
     // the live signal; features themselves don't depend on it.
+    const run = ++calibrationRun;
+    const cancelled = () => run !== calibrationRun;
     client.setCalibration(null);
     client.resetSmoothing();
 
@@ -162,7 +185,9 @@ export function createGazeTracker(options: GazeTrackerOptions = {}): GazeTracker
           if (msg.type === "result" && msg.features) handler(msg.features, msg.sample.eyesDetected);
         }),
       onPoint,
+      isCancelled: cancelled,
     });
+    if (cancelled()) return null;
 
     const model = fitCalibration(collected);
     if (model) {
