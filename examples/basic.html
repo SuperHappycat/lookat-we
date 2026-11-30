@@ -3,7 +3,9 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>lookat-we — basic demo</title>
+    <title>lookat-we — webcam gaze tracking demo</title>
+    <meta name="description" content="Left / center / right gaze tracking from your webcam, running entirely in the browser tab." />
+    <link rel="icon" href="data:," />
     <style>
       body {
         font-family: system-ui, sans-serif;
@@ -11,7 +13,11 @@
         margin: 2rem auto;
         padding: 0 1rem;
         color: #1a1a1a;
+        background: #fff;
       }
+      h1 { margin-bottom: 0.5rem; }
+      ol { padding-left: 1.25rem; }
+      li { margin: 0.25rem 0; }
       video {
         width: 100%;
         max-width: 480px;
@@ -20,136 +26,363 @@
         transform: scaleX(-1); /* mirror the preview only; tracking math is unmirrored */
         display: block;
         margin: 0 auto;
+        /* Never shown: only the face-mesh points drawn on #mesh are. Kept
+           at opacity 0 rather than display:none so the browser keeps
+           decoding frames. */
         opacity: 0;
       }
-      #stage { position: relative; max-width: 480px; margin: 0 auto; }
+      #stage { position: relative; max-width: 480px; margin: 1rem auto 0; }
+      /* Phones usually deliver a portrait stream: keep the stage short
+         enough that the direction readout below it stays on screen. */
+      @media (max-width: 600px) { #stage { max-width: 70%; } }
       #mesh { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: 8px; background: #111; }
+      #hint {
+        position: absolute;
+        inset: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 1rem;
+        text-align: center;
+        color: #ddd;
+        font-size: 1rem;
+        line-height: 1.4;
+        pointer-events: none;
+      }
+      #hint[hidden] { display: none; }
       button {
         font-size: 1rem;
         padding: 0.5rem 1rem;
         margin: 0.5rem 0.5rem 0.5rem 0;
       }
+      #startBtn:not(:disabled) { font-weight: 600; }
       #direction {
         font-size: 3rem;
         font-weight: 700;
-        margin: 1rem 0;
+        margin: 1rem 0 0.25rem;
       }
-      #dot {
-        position: fixed;
+      #meter {
+        position: relative;
+        height: 12px;
+        border-radius: 6px;
+        background: linear-gradient(to right, #e8e8e8 36%, #cfcfcf 36%, #cfcfcf 64%, #e8e8e8 64%);
+        max-width: 480px;
+      }
+      #marker {
+        position: absolute;
+        top: -4px;
         width: 20px;
         height: 20px;
         border-radius: 50%;
-        background: crimson;
+        background: #A7C71D;
+        transform: translateX(-50%);
+        display: none;
+        transition: left 0.1s linear;
+      }
+      #note { color: #666; font-size: 0.9rem; margin-top: 0.5rem; }
+      #dot {
+        position: fixed;
+        width: 24px;
+        height: 24px;
+        border-radius: 50%;
+        border: 3px solid crimson;
+        box-sizing: border-box;
         transform: translate(-50%, -50%);
         display: none;
-        transition: left 0.1s linear, top 0.1s linear;
+        transition: left 0.25s ease-out, top 0.25s ease-out;
+        z-index: 10;
       }
+      #dot.capture { background: crimson; }
       #status {
-        color: #666;
-        font-size: 0.9rem;
+        color: #444;
+        font-size: 0.95rem;
+        margin-top: 0.75rem;
+        min-height: 1.4em;
       }
+      #status.error { color: #b00020; }
     </style>
   </head>
   <body>
-    <h1>lookat-we — basic demo</h1>
+    <h1>lookat-we</h1>
     <p>
-      Horizontal gaze tracking (left / center / right) running entirely in this browser tab. No video leaves
-      the page.
+      Webcam gaze tracking (left / center / right) running entirely in this browser tab. The video never
+      leaves the page, and it isn't shown either: you only see the face-mesh points.
     </p>
+    <ol>
+      <li><strong>Start camera</strong> and allow access. The face model (about 15&nbsp;MB) loads on first visit.</li>
+      <li>Look left and right without turning your head. The word below follows your eyes.</li>
+      <li><strong>Calibrate</strong> for better accuracy: follow a dot with your eyes for about 15 seconds.</li>
+    </ol>
 
     <div id="stage">
-  <video id="preview" autoplay muted playsinline></video>
-  <canvas id="mesh"></canvas>
-</div>
+      <video id="preview" autoplay muted playsinline></video>
+      <canvas id="mesh"></canvas>
+      <div id="hint">Camera is off.<br />Needs a webcam; works best on a laptop or desktop.</div>
+    </div>
 
-    <div id="status">Not started.</div>
+    <div id="status" role="status" aria-live="polite"></div>
     <div>
       <button id="startBtn">Start camera</button>
       <button id="calibrateBtn" disabled>Calibrate</button>
       <button id="stopBtn" disabled>Stop</button>
     </div>
 
-    <div id="direction">—</div>
+    <div id="direction" aria-live="polite">—</div>
+    <div id="meter" aria-hidden="true"><div id="marker"></div></div>
+    <div id="note"></div>
     <div id="dot"></div>
 
     <p id="footer" style="color: #666; font-size: 0.9rem; margin-top: 2rem;">
-      <a href="https://github.com/SuperHappycat/lookat-we">Source on GitHub</a> — everything above runs
-      locally in your browser; the video frame is never uploaded anywhere.
+      <a href="https://github.com/SuperHappycat/lookat-we">Source on GitHub</a> (MIT) — everything above runs
+      locally in your browser; the video frame is never uploaded anywhere. Not a medical or diagnostic tool.
     </p>
 
     <script type="module">
       // Adjust this path if you copy the demo elsewhere; it points at the
       // built package output (run `npm run build` / `bun run build` first).
-      import { createGazeTracker } from "../dist/index.js";
+      import { createGazeTracker, isCalibrationGood } from "../dist/index.js";
 
       const video = document.getElementById("preview");
       const statusEl = document.getElementById("status");
+      const hintEl = document.getElementById("hint");
       const directionEl = document.getElementById("direction");
+      const markerEl = document.getElementById("marker");
+      const noteEl = document.getElementById("note");
       const dotEl = document.getElementById("dot");
       const startBtn = document.getElementById("startBtn");
       const calibrateBtn = document.getElementById("calibrateBtn");
       const stopBtn = document.getElementById("stopBtn");
-
-      const tracker = createGazeTracker({ video, landmarks: true });
       const canvas = document.getElementById("mesh");
       const ctx = canvas.getContext("2d");
 
-      tracker.on("landmarks", (points) => {
-      canvas.width = canvas.clientWidth;
-      canvas.height = canvas.clientHeight;
-      ctx.fillStyle = "#A7C71D";
-      for (let i = 0; i < points.length; i += 2) {
-         const x = (1 - points[i]) * canvas.width;
-         const y = points[i + 1] * canvas.height;
-         ctx.fillRect(x, y, 2, 2);
-      }
-});
-      tracker.on("gaze", ({ direction, confidence }) => {
-        directionEl.textContent = `${direction.toUpperCase()}  (confidence ${(confidence * 100).toFixed(0)}%)`;
-      });
+      // After this long without a face-mesh frame, tell the user no face is visible.
+      const NO_FACE_AFTER_MS = 1000;
+      // Model loading slower than this gets a "still loading" nudge (not an error).
+      const SLOW_LOAD_AFTER_MS = 20000;
+      // getUserMedia still pending after this long almost always means a
+      // permission prompt (browser or OS) is waiting for the user.
+      const PERMISSION_NUDGE_AFTER_MS = 2500;
 
-      startBtn.addEventListener("click", async () => {
-        startBtn.disabled = true;
-        statusEl.textContent = "Loading model + starting camera...";
-        try {
-          await tracker.start();
-          statusEl.textContent = "Tracking (uncalibrated) -- calibrate for best accuracy.";
-          calibrateBtn.disabled = false;
-          stopBtn.disabled = false;
-        } catch (err) {
-          statusEl.textContent = `Failed to start: ${err.message ?? err}`;
-          startBtn.disabled = false;
+      const tracker = createGazeTracker({ video, landmarks: true });
+
+      let calibrating = false;
+      let calibrated = false;
+      let ready = false;
+      let lastFaceAt = 0;
+      let monitor = null;
+      // Bumped on every stop, so a calibration that finishes after a
+      // stop (or a stop + restart) knows its result is stale.
+      let session = 0;
+
+      function setStatus(text, isError = false) {
+        statusEl.textContent = text;
+        statusEl.classList.toggle("error", isError);
+      }
+
+      function setHint(text) {
+        hintEl.hidden = !text;
+        if (text) hintEl.textContent = text;
+      }
+
+      function clearReading() {
+        directionEl.textContent = "—";
+        markerEl.style.display = "none";
+      }
+
+      function clearMesh() {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+      }
+
+      tracker.on("landmarks", (points) => {
+        lastFaceAt = performance.now();
+        const dpr = window.devicePixelRatio || 1;
+        const w = Math.round(canvas.clientWidth * dpr);
+        const h = Math.round(canvas.clientHeight * dpr);
+        if (canvas.width !== w || canvas.height !== h) {
+          canvas.width = w;
+          canvas.height = h;
+        }
+        clearMesh();
+        ctx.fillStyle = "#A7C71D";
+        const size = 2 * dpr;
+        for (let i = 0; i < points.length; i += 2) {
+          const x = (1 - points[i]) * w;
+          const y = points[i + 1] * h;
+          ctx.fillRect(x, y, size, size);
         }
       });
 
-      calibrateBtn.addEventListener("click", async () => {
+      tracker.on("gaze", ({ direction, x }) => {
+        directionEl.textContent = direction.toUpperCase();
+        markerEl.style.display = "block";
+        markerEl.style.left = `${x * 100}%`;
+      });
+
+      /** Turns a getUserMedia / start() failure into something a person can act on. */
+      function describeStartError(err) {
+        const name = err?.name ?? "";
+        const message = err?.message ?? String(err);
+        if (name === "NotAllowedError" || name === "SecurityError" || name === "PermissionDeniedError") {
+          if (/system/i.test(message)) {
+            return "Your operating system is blocking the browser from using the camera. On macOS: System Settings → Privacy & Security → Camera, allow your browser, then reload this page.";
+          }
+          return "Camera access was blocked. Allow it from the camera icon in the address bar (or this site's settings), then press Start camera again.";
+        }
+        if (name === "NotFoundError" || name === "DevicesNotFoundError" || name === "OverconstrainedError") {
+          return "No camera found. Plug one in (or enable it), then press Start camera again.";
+        }
+        if (name === "NotReadableError" || name === "TrackStartError" || name === "AbortError") {
+          return "The camera couldn't start. It may be in use by another app or tab (Zoom, FaceTime, Meet...). Close that, then press Start camera again.";
+        }
+        return `Couldn't start the camera: ${message}`;
+      }
+
+      /** Returns a reason the camera can't work here at all, or null. */
+      function unsupportedReason() {
+        if (!window.isSecureContext) {
+          return "Camera access needs a secure page. Open this demo over https:// (or http://localhost).";
+        }
+        if (!navigator.mediaDevices?.getUserMedia) {
+          return "This browser doesn't support webcam access. Try a recent Chrome, Edge, Firefox or Safari.";
+        }
+        if (typeof Worker === "undefined") {
+          return "This browser doesn't support Web Workers, which the tracker needs. Try a recent Chrome, Edge, Firefox or Safari.";
+        }
+        return null;
+      }
+
+      function resetToIdle() {
+        session++;
+        ready = false;
+        clearInterval(monitor);
+        monitor = null;
+        clearMesh();
+        clearReading();
+        noteEl.textContent = "";
+        dotEl.style.display = "none";
+        startBtn.disabled = false;
         calibrateBtn.disabled = true;
-        statusEl.textContent = "Calibrating -- follow the red dot with your eyes...";
+        stopBtn.disabled = true;
+      }
+
+      /** Polls the tracker while it runs: model loading, model errors, and whether a face is in view. */
+      function startMonitor() {
+        const startedAt = performance.now();
+        let readyAt = 0;
+        monitor = setInterval(() => {
+          const { status, error } = tracker.getStatus();
+          if (status === "error") {
+            tracker.stop();
+            resetToIdle();
+            setHint("Camera is off.");
+            setStatus(`Couldn't load the face model: ${error ?? "unknown error"}. Check your connection, then press Start camera to retry.`, true);
+            return;
+          }
+          if (status === "loading") {
+            const slow = performance.now() - startedAt > SLOW_LOAD_AFTER_MS;
+            setHint("Loading the face model...");
+            setStatus(slow ? "Still loading the face model -- this is taking a while; a slow connection or a blocked CDN (cdn.jsdelivr.net, storage.googleapis.com) can cause this." : "Loading the face model...");
+            return;
+          }
+          calibrateBtn.disabled = calibrating;
+          if (!ready) {
+            ready = true;
+            readyAt = performance.now();
+            if (!calibrating) setStatus("Tracking. Look left and right -- then press Calibrate for better accuracy.");
+          }
+          const now = performance.now();
+          const faceVisible = now - lastFaceAt < NO_FACE_AFTER_MS;
+          if (faceVisible) {
+            setHint("");
+          } else {
+            clearMesh();
+            clearReading();
+            setHint(now - readyAt < NO_FACE_AFTER_MS ? "Looking for your face..." : "No face found. Face the camera, with some light on your face.");
+          }
+          noteEl.textContent = faceVisible ? (calibrated ? "Calibrated." : "Uncalibrated -- press Calibrate for better accuracy.") : "";
+        }, 250);
+      }
+
+      startBtn.addEventListener("click", async () => {
+        const unsupported = unsupportedReason();
+        if (unsupported) {
+          setStatus(unsupported, true);
+          return;
+        }
+        startBtn.disabled = true;
+        setStatus("Starting camera...");
+        setHint("Waiting for the camera...");
+        const nudge = setTimeout(() => {
+          setStatus("Waiting for camera permission -- look for a prompt near the address bar (or from your operating system).");
+        }, PERMISSION_NUDGE_AFTER_MS);
+        try {
+          await tracker.start();
+        } catch (err) {
+          clearTimeout(nudge);
+          tracker.stop();
+          resetToIdle();
+          setHint("Camera is off.");
+          setStatus(describeStartError(err), true);
+          return;
+        }
+        clearTimeout(nudge);
+        lastFaceAt = 0;
+        stopBtn.disabled = false;
+        startMonitor();
+      });
+
+      calibrateBtn.addEventListener("click", async () => {
+        if (performance.now() - lastFaceAt > NO_FACE_AFTER_MS) {
+          setStatus("Calibration needs your face in view. Face the camera (with some light on your face), then press Calibrate.", true);
+          return;
+        }
+        const mySession = session;
+        calibrating = true;
+        // calibrate() clears the previous model before collecting a new one.
+        calibrated = false;
+        calibrateBtn.disabled = true;
+        setStatus("Calibrating -- follow the red dot with your eyes and keep your head still.");
+        dotEl.className = "";
         dotEl.style.display = "block";
 
         const model = await tracker.calibrate(undefined, (point, index, total, phase) => {
           dotEl.style.left = `${point.x * 100}vw`;
           dotEl.style.top = `${point.y * 100}vh`;
-          statusEl.textContent = `Calibrating (${index + 1}/${total}) -- ${phase === "capture" ? "hold still" : "moving"}...`;
+          dotEl.className = phase;
+          setStatus(`Calibrating (${index + 1}/${total}) -- ${phase === "capture" ? "hold your gaze on the dot" : "move your eyes to the dot"}...`);
         });
 
+        calibrating = false;
+        if (mySession !== session) return; // stopped mid-calibration; the tracker discarded the run
         dotEl.style.display = "none";
-        calibrateBtn.disabled = false;
-        if (model) {
-          statusEl.textContent = `Calibrated. Direction accuracy ${(model.directionAccuracy * 100).toFixed(0)}%, R^2 ${model.r2.toFixed(2)}.`;
-        } else {
-          statusEl.textContent = "Calibration didn't collect enough usable frames -- try again with better lighting.";
+        calibrateBtn.disabled = !ready;
+        if (!model) {
+          setStatus("Calibration didn't get enough frames with your eyes open and in view. Make sure your face is lit and visible, then press Calibrate again.", true);
+          return;
         }
+        calibrated = true;
+        const accuracy = `${(model.directionAccuracy * 100).toFixed(0)}%`;
+        setStatus(
+          isCalibrationGood(model)
+            ? `Calibrated (left/center/right agreement on the calibration dots: ${accuracy}). Look around!`
+            : `Calibrated, but the fit is weak (agreement ${accuracy}). Keep your head still and try Calibrate again for better results.`,
+        );
       });
 
       stopBtn.addEventListener("click", () => {
         tracker.stop();
-        statusEl.textContent = "Stopped.";
-        directionEl.textContent = "—";
-        startBtn.disabled = false;
-        calibrateBtn.disabled = true;
-        stopBtn.disabled = true;
+        resetToIdle();
+        setHint("Camera is off.");
+        setStatus("Stopped. The camera is released.");
       });
+
+      const unsupported = unsupportedReason();
+      if (unsupported) {
+        startBtn.disabled = true;
+        setStatus(unsupported, true);
+      } else {
+        setStatus("Press Start camera to begin.");
+      }
     </script>
   </body>
 </html>
