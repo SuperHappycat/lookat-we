@@ -133,16 +133,32 @@ export function createGazeTracker(options: GazeTrackerOptions = {}): GazeTracker
     if (!video.srcObject) {
       stream = await openWebcam();
       video.srcObject = stream;
-      await video.play();
+      try {
+        await video.play();
+      } catch (err) {
+        // Don't leave the camera light on for a stream nobody will read.
+        releaseStream();
+        throw err;
+      }
     }
     stopPump = client.startFramePump(video);
+  }
+
+  /** Stops the webcam stream this tracker opened (if any) and detaches it
+   * from the video, so a later start() opens a fresh one instead of
+   * pumping frames from the dead stream. A caller-supplied stream is
+   * left alone. */
+  function releaseStream(): void {
+    if (!stream) return;
+    stream.getTracks().forEach((t) => t.stop());
+    if (video && video.srcObject === stream) video.srcObject = null;
+    stream = null;
   }
 
   function stop(): void {
     stopPump?.();
     stopPump = null;
-    stream?.getTracks().forEach((t) => t.stop());
-    stream = null;
+    releaseStream();
     if (ownsVideo) video = null;
     client.terminate();
   }
