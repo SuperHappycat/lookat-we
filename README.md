@@ -1,5 +1,7 @@
 # lookat-we
 
+[![CI](https://github.com/SuperHappycat/lookat-we/actions/workflows/ci.yml/badge.svg)](https://github.com/SuperHappycat/lookat-we/actions/workflows/ci.yml) [![npm](https://img.shields.io/npm/v/lookat-we)](https://www.npmjs.com/package/lookat-we)
+
 Webcam gaze tracking in the browser. It tells you if someone is looking left, center or right. Everything runs in the tab, and the video never leaves the device.
 
 **[Try the live demo](https://superhappycat.github.io/lookat-we/)** (needs a webcam)
