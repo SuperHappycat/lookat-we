@@ -1,0 +1,972 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>lookat-we — look to choose</title>
+    <meta name="description" content="Pick phrases with your eyes: look left or right and hold. A lookat-we demo." />
+    <link rel="icon" href="data:," />
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg: #000;
+        --panel: #151515;
+        --text: #fff;
+        --muted: #c8c8c8;
+        --line: #5a5a5a;
+        --accent: #ffd60a;
+        --accent-fill: rgba(255, 214, 10, 0.3);
+        --warn: #ffb4a8;
+        --ok: #b9e769;
+        --mesh: #a7c71d;
+      }
+      * { box-sizing: border-box; }
+      html, body { height: 100%; }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--text);
+        font-family: system-ui, sans-serif;
+        display: grid;
+        grid-template-rows: auto 1fr auto;
+        min-height: 100%;
+      }
+      a { color: var(--accent); }
+      button {
+        font: inherit;
+        font-size: 1rem;
+        padding: 0.55rem 1rem;
+        border-radius: 8px;
+        border: 2px solid var(--line);
+        background: #222;
+        color: var(--text);
+        cursor: pointer;
+      }
+      button:hover:not(:disabled) { border-color: var(--muted); }
+      button.primary { background: var(--accent); color: #000; border-color: var(--accent); font-weight: 700; }
+      button:disabled { opacity: 0.45; cursor: not-allowed; }
+      :focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+
+      /* ---- top bar ---- */
+      header {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 0.5rem 1rem;
+        padding: 0.6rem 1rem;
+        border-bottom: 1px solid #333;
+      }
+      header h1 { font-size: 1.15rem; margin: 0; }
+      header .back { font-size: 0.9rem; }
+      .controls { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-left: auto; }
+      #stage {
+        position: relative;
+        width: 96px;
+        height: 72px;
+        border-radius: 6px;
+        overflow: hidden;
+        background: #111;
+        flex: none;
+      }
+      /* The camera image is never shown: the tracker reads frames from this
+         element, so it stays in the page (opacity 0, not display:none). */
+      #cam { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; pointer-events: none; }
+      #mesh { position: absolute; inset: 0; width: 100%; height: 100%; }
+      #statusRow { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 0.25rem 1rem; align-items: baseline; }
+      #status { font-size: 1rem; color: var(--muted); }
+      #status[data-tone="warn"] { color: var(--warn); }
+      #status[data-tone="ok"] { color: var(--ok); }
+      #gazeReadout { font-size: 0.9rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+
+      /* ---- board ---- */
+      main { display: flex; flex-direction: column; padding: 0.75rem 1rem; gap: 0.6rem; }
+      #crumbs { font-size: clamp(1rem, 2.2vw, 1.35rem); color: var(--muted); min-height: 1.5em; }
+      .panels {
+        flex: 1;
+        display: grid;
+        grid-template-columns: 1fr minmax(4.5rem, 14vw) 1fr;
+        gap: 0.75rem;
+        min-height: 16rem;
+      }
+      .panel {
+        position: relative;
+        overflow: hidden;
+        border: 4px solid var(--line);
+        border-radius: 18px;
+        background: var(--panel);
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        align-items: center;
+        text-align: center;
+        padding: 1rem 0.75rem 2.25rem;
+        touch-action: none;
+        user-select: none;
+        -webkit-user-select: none;
+        cursor: pointer;
+        transition: border-color 120ms, opacity 120ms;
+      }
+      .panel .fill {
+        position: absolute;
+        inset: 0;
+        background: var(--accent-fill);
+        transform-origin: bottom;
+        transform: scaleY(0);
+      }
+      .panel .bar {
+        position: absolute;
+        left: 0;
+        bottom: 0;
+        height: 1.1rem;
+        width: 100%;
+        background: var(--accent);
+        transform-origin: left;
+        transform: scaleX(0);
+      }
+      .panel .label {
+        position: relative;
+        font-size: clamp(1.6rem, 5.4vw, 4.75rem);
+        font-weight: 800;
+        line-height: 1.1;
+        overflow-wrap: anywhere;
+      }
+      .panel .kind { position: relative; font-size: clamp(0.85rem, 1.6vw, 1.15rem); color: var(--muted); margin-top: 0.6rem; }
+      .panel .arrow { position: absolute; top: 0.5rem; font-size: 1.1rem; color: var(--muted); }
+      #panelLeft .arrow { left: 0.75rem; }
+      #panelRight .arrow { right: 0.75rem; }
+      .panel.active { border-color: var(--accent); }
+      .panels.disarmed .panel { opacity: 0.45; }
+
+      .middle {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 0.6rem;
+        text-align: center;
+        color: var(--muted);
+        font-size: clamp(0.8rem, 1.5vw, 1rem);
+      }
+      #backRing {
+        --p: 0;
+        width: clamp(3rem, 8vw, 5.5rem);
+        aspect-ratio: 1;
+        border-radius: 50%;
+        background: conic-gradient(var(--accent) calc(var(--p) * 1turn), #333 0);
+        display: grid;
+        place-items: center;
+      }
+      #backRing::after {
+        content: "";
+        width: 68%;
+        aspect-ratio: 1;
+        border-radius: 50%;
+        background: var(--bg);
+      }
+      #backRing[hidden] { display: none; }
+      #middleText { max-width: 12rem; }
+      #middleText strong { color: var(--text); }
+
+      #history { font-size: 0.95rem; color: var(--muted); margin: 0; min-height: 1.4em; }
+
+      /* ---- overlays ---- */
+      .overlay {
+        position: fixed;
+        inset: 0;
+        z-index: 10;
+        background: var(--bg); /* opaque: nothing should pull the eyes away from the dot or the phrase */
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 1.25rem;
+        padding: 1.5rem;
+        text-align: center;
+      }
+      .overlay[hidden] { display: none; }
+      #spokenText {
+        font-size: clamp(2.4rem, 9vw, 7.5rem);
+        font-weight: 800;
+        line-height: 1.05;
+        color: var(--accent);
+        overflow-wrap: anywhere;
+      }
+      #spokenNote { color: var(--muted); font-size: 1.1rem; min-height: 1.4em; }
+      #calibBox { max-width: 36rem; display: flex; flex-direction: column; gap: 1rem; align-items: center; }
+      #calibBox p { font-size: clamp(1.1rem, 2.6vw, 1.5rem); margin: 0; line-height: 1.4; }
+      #calibBox[hidden] { display: none; }
+      .row { display: flex; flex-wrap: wrap; gap: 0.75rem; justify-content: center; }
+      #dot {
+        position: fixed;
+        width: 30px;
+        height: 30px;
+        border-radius: 50%;
+        background: var(--accent);
+        box-shadow: 0 0 0 6px #000, 0 0 0 9px var(--accent);
+        transform: translate(-50%, -50%);
+        transition: left 300ms ease, top 300ms ease, width 200ms, height 200ms;
+      }
+      #dot[data-phase="capture"] { width: 18px; height: 18px; }
+      #dot[hidden] { display: none; }
+
+      /* ---- settings ---- */
+      dialog {
+        width: min(40rem, calc(100vw - 2rem));
+        max-height: calc(100vh - 2rem);
+        border: 2px solid var(--line);
+        border-radius: 12px;
+        background: #111;
+        color: var(--text);
+        padding: 1.25rem;
+      }
+      dialog::backdrop { background: rgba(0, 0, 0, 0.8); }
+      dialog h2 { margin-top: 0; }
+      dialog fieldset { border: 1px solid #333; border-radius: 8px; margin: 0 0 1rem; padding: 0.75rem; }
+      dialog label { display: block; margin: 0.45rem 0; }
+      dialog .name { display: block; font-size: 0.85rem; color: var(--muted); margin-bottom: 0.15rem; }
+      dialog input[type="text"] {
+        width: 100%;
+        font: inherit;
+        padding: 0.4rem 0.5rem;
+        border-radius: 6px;
+        border: 1px solid var(--line);
+        background: #000;
+        color: var(--text);
+      }
+      dialog input[type="range"] { width: 100%; }
+      .depth-2 { margin-left: 1rem; }
+      .depth-3 { margin-left: 2rem; }
+      .depth-4 { margin-left: 3rem; }
+      #settingsNote { color: var(--warn); min-height: 1.2em; }
+
+      footer { padding: 0.75rem 1rem 1.25rem; color: var(--muted); font-size: 0.9rem; border-top: 1px solid #333; }
+      footer p { margin: 0.35rem 0; max-width: 60rem; }
+      kbd { border: 1px solid var(--line); border-radius: 4px; padding: 0 0.3rem; font-size: 0.85em; }
+
+      @media (max-width: 560px) {
+        .panels { grid-template-columns: 1fr 3.25rem 1fr; gap: 0.4rem; min-height: 13rem; }
+        .panel { padding: 0.5rem 0.35rem 1.9rem; border-width: 3px; border-radius: 12px; }
+        .panel .kind { display: none; }
+        #middleText { display: none; }
+        header .controls { margin-left: 0; }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        *, *::before, *::after { transition: none !important; animation: none !important; }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1>Look to choose</h1>
+      <a class="back" href="../basic.html">← basic demo</a>
+      <div id="stage" aria-hidden="true">
+        <video id="cam" muted playsinline></video>
+        <canvas id="mesh"></canvas>
+      </div>
+      <div class="controls">
+        <button id="startBtn" class="primary" type="button">Start camera</button>
+        <button id="calibrateBtn" type="button" disabled>Recalibrate</button>
+        <button id="stopBtn" type="button" disabled>Stop camera</button>
+        <button id="settingsBtn" type="button">Settings</button>
+      </div>
+      <div id="statusRow">
+        <div id="status" role="status" aria-live="polite"></div>
+        <div id="gazeReadout" aria-hidden="true"></div>
+      </div>
+    </header>
+
+    <main>
+      <div id="crumbs" aria-live="polite"></div>
+      <div class="panels" id="panels">
+        <section class="panel" id="panelLeft" data-side="left" aria-label="Left choice">
+          <div class="fill"></div>
+          <span class="arrow" aria-hidden="true">←</span>
+          <div class="label"></div>
+          <div class="kind"></div>
+          <div class="bar"></div>
+        </section>
+        <div class="middle">
+          <div id="backRing" hidden></div>
+          <div id="middleText"></div>
+        </div>
+        <section class="panel" id="panelRight" data-side="right" aria-label="Right choice">
+          <div class="fill"></div>
+          <span class="arrow" aria-hidden="true">→</span>
+          <div class="label"></div>
+          <div class="kind"></div>
+          <div class="bar"></div>
+        </section>
+      </div>
+      <p id="history" aria-live="polite"></p>
+    </main>
+
+    <footer>
+      <p>
+        Look at a side and hold your gaze there until the bar fills to choose it. Look back to the middle to
+        rest. Keyboard: hold <kbd>←</kbd> or <kbd>→</kbd> to choose, <kbd>↓</kbd> or <kbd>Space</kbd> for the
+        middle, <kbd>Esc</kbd> to go back. You can also press and hold a panel.
+      </p>
+      <p>
+        This is a demo of what the <a href="https://github.com/SuperHappycat/lookat-we">lookat-we</a> library can
+        do. It is not a medical device or a certified assistive communication device, and it has not been tested
+        for that use. Everything runs in this tab: the camera image is never shown and never leaves your device.
+        The idea comes from Google's Look to Speak app.
+      </p>
+    </footer>
+
+    <div id="spoken" class="overlay" hidden aria-live="assertive">
+      <div id="spokenText"></div>
+      <div id="spokenNote"></div>
+    </div>
+
+    <div id="calib" class="overlay" hidden>
+      <div id="calibBox">
+        <p id="calibText"></p>
+        <div class="row">
+          <button id="calibGo" class="primary" type="button">Start calibration</button>
+          <button id="calibSkip" type="button">Skip for now</button>
+        </div>
+      </div>
+      <div id="dot" hidden></div>
+    </div>
+
+    <dialog id="settings" aria-labelledby="settingsTitle">
+      <form id="settingsForm" method="dialog">
+        <h2 id="settingsTitle">Settings</h2>
+        <fieldset>
+          <legend>Dwell time</legend>
+          <label>
+            <span class="name">How long to hold your gaze on a side to choose it: <output id="dwellOut"></output></span>
+            <input id="dwellInput" type="range" step="100" />
+          </label>
+        </fieldset>
+        <fieldset>
+          <legend>Phrases</legend>
+          <div id="labelFields"></div>
+        </fieldset>
+        <p id="settingsNote" role="alert"></p>
+        <div class="row">
+          <button id="settingsSave" class="primary" value="save">Save</button>
+          <button id="settingsCancel" value="cancel" formnovalidate>Cancel</button>
+          <button id="settingsReset" type="button">Reset to defaults</button>
+        </div>
+      </form>
+    </dialog>
+
+    <script type="module">
+      // Paths are relative to examples/look-to-choose/; the built library
+      // comes from `bun run build`. The Pages workflow rewrites the dist
+      // import for the published copy.
+      import { createGazeTracker } from "../../dist/index.js";
+      import { createDwellSelector } from "./dwell.js";
+      import {
+        DEFAULT_TREE,
+        DWELL_MAX_MS,
+        DWELL_MIN_MS,
+        applyLabels,
+        defaultSettings,
+        isLeaf,
+        listNodes,
+        loadSettings,
+        nodeAtPath,
+        phrasesUnder,
+        saveSettings,
+      } from "./board.js";
+
+      const $ = (id) => document.getElementById(id);
+      const video = $("cam");
+      const meshCanvas = $("mesh");
+      const meshCtx = meshCanvas.getContext("2d");
+      const statusEl = $("status");
+      const gazeReadout = $("gazeReadout");
+      const startBtn = $("startBtn");
+      const calibrateBtn = $("calibrateBtn");
+      const stopBtn = $("stopBtn");
+      const settingsBtn = $("settingsBtn");
+      const crumbsEl = $("crumbs");
+      const panelsEl = $("panels");
+      const panels = { left: $("panelLeft"), right: $("panelRight") };
+      const backRing = $("backRing");
+      const middleText = $("middleText");
+      const historyEl = $("history");
+      const spokenEl = $("spoken");
+      const spokenText = $("spokenText");
+      const spokenNote = $("spokenNote");
+      const calibEl = $("calib");
+      const calibBox = $("calibBox");
+      const calibText = $("calibText");
+      const calibGo = $("calibGo");
+      const calibSkip = $("calibSkip");
+      const dotEl = $("dot");
+      const settingsDialog = $("settings");
+      const dwellInput = $("dwellInput");
+      const dwellOut = $("dwellOut");
+      const labelFields = $("labelFields");
+      const settingsNote = $("settingsNote");
+
+      const SPOKEN_MIN_MS = 2500; // how long a spoken phrase stays on screen at least
+      const SPEECH_TIMEOUT_MS = 10000; // some engines never fire `end`
+      const NO_FACE_AFTER_MS = 1500;
+      const MODEL_TIMEOUT_MS = 90000;
+      const MANUAL_RELEASE_MS = 600; // keyboard/pointer "center" lingers this long, then the camera takes over
+      const MESH_COLOR = getComputedStyle(document.documentElement).getPropertyValue("--mesh").trim() || "#A7C71D";
+
+      // ---- storage (every access guarded: the page works without it) ----
+
+      function getStorage() {
+        try {
+          return window.localStorage;
+        } catch {
+          return null;
+        }
+      }
+
+      let settings = loadSettings(getStorage());
+      let tree = applyLabels(DEFAULT_TREE, settings.labels);
+      const backMsFor = (dwellMs) => Math.max(4000, 3 * dwellMs);
+
+      // ---- board state ----
+
+      let path = []; // child indexes from the root: 0 = left, 1 = right
+      let speaking = false;
+      let lastState = null;
+      const said = []; // most recent first, at most 5
+
+      const selector = createDwellSelector({
+        dwellMs: settings.dwellMs,
+        backMs: backMsFor(settings.dwellMs),
+        onSelect: choose,
+        onBack: goBack,
+        onChange: (state) => {
+          lastState = state;
+          paintProgress(state);
+        },
+      });
+
+      function currentNode() {
+        return nodeAtPath(tree, path);
+      }
+
+      function choose(side) {
+        const index = side === "left" ? 0 : 1;
+        const node = currentNode().children[index];
+        if (isLeaf(node)) {
+          sayPhrase(node.label);
+          return;
+        }
+        path = [...path, index];
+        renderBoard();
+      }
+
+      function goBack() {
+        if (path.length === 0) return;
+        path = path.slice(0, -1);
+        renderBoard();
+      }
+
+      function renderBoard() {
+        const node = currentNode();
+        const trail = [tree.label, ...path.map((_, i) => nodeAtPath(tree, path.slice(0, i + 1)).label)];
+        crumbsEl.textContent = trail.join("  ›  ");
+        node.children.forEach((child, i) => {
+          const panel = i === 0 ? panels.left : panels.right;
+          panel.querySelector(".label").textContent = child.label;
+          panel.querySelector(".kind").textContent = isLeaf(child) ? "Says this out loud" : `Then: ${phrasesUnder(child).join(" · ")}`;
+          panel.setAttribute("aria-label", `${i === 0 ? "Left" : "Right"}: ${child.label}`);
+        });
+        selector.setBackEnabled(path.length > 0);
+        paintProgress(selector.getState());
+      }
+
+      function paintProgress(state) {
+        for (const side of ["left", "right"]) {
+          const panel = panels[side];
+          const p = state.side === side ? state.progress : 0;
+          panel.classList.toggle("active", state.side === side);
+          panel.querySelector(".fill").style.transform = `scaleY(${p})`;
+          panel.querySelector(".bar").style.transform = `scaleX(${p})`;
+        }
+        panelsEl.classList.toggle("disarmed", !state.armed);
+        const backAvailable = path.length > 0;
+        backRing.hidden = !backAvailable || !state.armed;
+        backRing.style.setProperty("--p", String(state.backProgress));
+        if (!state.armed) middleText.innerHTML = "<strong>Look back to the middle</strong> to choose again";
+        else if (backAvailable) middleText.textContent = "Rest your eyes here to go back";
+        else middleText.textContent = "Rest your eyes here";
+      }
+
+      // ---- speech ----
+
+      let utterance = null; // kept referenced: Chrome can drop `end` for a collected utterance
+
+      function speak(text) {
+        const synth = window.speechSynthesis;
+        if (!synth || typeof window.SpeechSynthesisUtterance !== "function") return Promise.resolve(false);
+        return new Promise((resolve) => {
+          let settled = false;
+          const finish = (ok) => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            resolve(ok);
+          };
+          const timer = setTimeout(() => finish(true), SPEECH_TIMEOUT_MS);
+          try {
+            synth.cancel();
+            utterance = new SpeechSynthesisUtterance(text);
+            utterance.rate = 0.95;
+            utterance.onend = () => finish(true);
+            utterance.onerror = () => finish(false);
+            synth.speak(utterance);
+          } catch {
+            finish(false);
+          }
+        });
+      }
+
+      const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+      async function sayPhrase(text) {
+        speaking = true;
+        selector.reset({ requireCenter: true });
+        spokenText.textContent = text;
+        spokenNote.textContent = "";
+        spokenEl.hidden = false;
+        said.unshift(text);
+        said.length = Math.min(said.length, 5);
+        historyEl.textContent = `Said: ${said.join("  ·  ")}`;
+        const [spoke] = await Promise.all([speak(text), delay(SPOKEN_MIN_MS)]);
+        if (!spoke) {
+          spokenNote.textContent = "Speech isn't available in this browser, so the phrase is shown only.";
+          await delay(SPOKEN_MIN_MS);
+        }
+        spokenEl.hidden = true;
+        speaking = false;
+        path = [];
+        renderBoard();
+        resumeBoard();
+      }
+
+      // ---- input: one rule for camera, keyboard and pointer ----
+
+      // manualDir overrides the camera while a key or pointer is held;
+      // on release it holds "center" for MANUAL_RELEASE_MS (enough to
+      // re-arm) and then hands back to the camera.
+      let manualDir = null;
+      let manualReleaseAt = 0;
+
+      function boardInteractive() {
+        return !speaking && !settingsDialog.open && calibEl.hidden;
+      }
+
+      function holdManual(direction) {
+        manualDir = direction;
+        manualReleaseAt = 0;
+      }
+
+      function releaseManual() {
+        if (manualDir === null) return;
+        manualDir = "center";
+        manualReleaseAt = performance.now() + MANUAL_RELEASE_MS;
+      }
+
+      /** Where the person is looking (or which key/panel they hold) right
+       * now; "center" when there's no input at all. */
+      function currentDirection() {
+        if (manualDir !== null) return manualDir;
+        const faceSeen = performance.now() - lastFaceAt < NO_FACE_AFTER_MS;
+        if (cameraState === "running" && faceSeen && latestGaze) return latestGaze;
+        return "center";
+      }
+
+      /** Called whenever the board becomes usable again (after a phrase,
+       * settings, calibration). Input isn't fed to the selector while it's
+       * covered, so decide afresh: someone still looking at a side must come
+       * back to center first; someone already at center can go straight on. */
+      function resumeBoard() {
+        selector.reset({ requireCenter: currentDirection() !== "center" });
+      }
+
+      function frame(now) {
+        if (manualDir !== null) {
+          if (manualReleaseAt && now >= manualReleaseAt) manualDir = null;
+          else if (boardInteractive()) selector.sample(manualDir, now);
+        }
+        selector.tick(now);
+        requestAnimationFrame(frame);
+      }
+      requestAnimationFrame(frame);
+
+      const KEY_DIRECTION = { ArrowLeft: "left", ArrowRight: "right", ArrowDown: "center", " ": "center" };
+
+      function keyTargetIsEditable(target) {
+        return target instanceof HTMLElement && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName));
+      }
+
+      window.addEventListener("keydown", (e) => {
+        if (settingsDialog.open || !calibEl.hidden || keyTargetIsEditable(e.target)) return;
+        if (e.key === "Escape" || e.key === "Backspace") {
+          if (boardInteractive()) goBack();
+          e.preventDefault();
+          return;
+        }
+        const direction = KEY_DIRECTION[e.key];
+        if (!direction) return;
+        e.preventDefault();
+        // Keep Space from also pressing whichever button has focus.
+        if (document.activeElement instanceof HTMLButtonElement) document.activeElement.blur();
+        if (!e.repeat) holdManual(direction);
+      });
+
+      window.addEventListener("keyup", (e) => {
+        const direction = KEY_DIRECTION[e.key];
+        if (!direction) return;
+        e.preventDefault();
+        if (manualDir === direction) releaseManual();
+      });
+
+      // A key or pointer held while the tab loses focus never gets its "up".
+      window.addEventListener("blur", releaseManual);
+      document.addEventListener("visibilitychange", () => {
+        if (document.hidden) releaseManual();
+      });
+
+      for (const side of ["left", "right"]) {
+        const panel = panels[side];
+        panel.addEventListener("pointerdown", (e) => {
+          if (!boardInteractive()) return;
+          panel.setPointerCapture(e.pointerId);
+          holdManual(side);
+        });
+        panel.addEventListener("pointerup", releaseManual);
+        panel.addEventListener("pointercancel", releaseManual);
+        panel.addEventListener("contextmenu", (e) => e.preventDefault());
+      }
+
+      // ---- camera + tracker ----
+
+      // cameraState: off | starting | loading | calibrating | running | error
+      let cameraState = "off";
+      let tracker = null;
+      let unsubscribers = [];
+      let calibrated = false;
+      let lastFaceAt = 0;
+      let latestGaze = null;
+      let statusOverride = null; // { text, tone } shown instead of the live camera status
+
+      function setStatus(text, tone = "") {
+        statusEl.textContent = text;
+        statusEl.dataset.tone = tone;
+      }
+
+      function syncButtons() {
+        startBtn.disabled = !(cameraState === "off" || cameraState === "error");
+        startBtn.textContent = cameraState === "error" ? "Try camera again" : "Start camera";
+        calibrateBtn.disabled = cameraState !== "running";
+        stopBtn.disabled = !(cameraState === "running" || cameraState === "loading");
+      }
+
+      function onGaze(event) {
+        latestGaze = event.direction;
+        if (cameraState !== "running" || manualDir !== null || !boardInteractive()) return;
+        selector.sample(event.direction, performance.now());
+      }
+
+      function onLandmarks(points) {
+        lastFaceAt = performance.now();
+        const w = meshCanvas.clientWidth;
+        const h = meshCanvas.clientHeight;
+        if (meshCanvas.width !== w) meshCanvas.width = w;
+        if (meshCanvas.height !== h) meshCanvas.height = h;
+        meshCtx.clearRect(0, 0, w, h);
+        meshCtx.fillStyle = MESH_COLOR;
+        // Mirror x so the preview moves like a mirror; the points are in camera space.
+        for (let i = 0; i < points.length; i += 2) {
+          meshCtx.fillRect((1 - points[i]) * w, points[i + 1] * h, 1, 1);
+        }
+      }
+
+      function clearMesh() {
+        meshCtx.clearRect(0, 0, meshCanvas.width, meshCanvas.height);
+      }
+
+      /** Stops the tracker and frees the camera. The <video> belongs to this
+       * page, so its stream reference is cleared here too: a new tracker
+       * given the same element must open a fresh stream, not reuse a dead one. */
+      function teardownTracker() {
+        unsubscribers.forEach((off) => off());
+        unsubscribers = [];
+        if (tracker) tracker.stop();
+        tracker = null;
+        const stream = video.srcObject;
+        if (stream && typeof stream.getTracks === "function") stream.getTracks().forEach((t) => t.stop());
+        video.srcObject = null;
+        latestGaze = null;
+        lastFaceAt = 0;
+        clearMesh();
+        selector.reset();
+      }
+
+      function describeStartError(err) {
+        const name = err && typeof err === "object" ? err.name : "";
+        if (name === "NotAllowedError" || name === "SecurityError") {
+          return "Camera permission is blocked. To retry: click the camera icon in the address bar (or open this site's settings), allow the camera, then press “Try camera again”. You can still use the keyboard meanwhile.";
+        }
+        if (name === "NotFoundError" || name === "OverconstrainedError" || name === "DevicesNotFoundError") {
+          return "No camera found. Connect one and press “Try camera again”, or use the keyboard: hold ← or →.";
+        }
+        if (name === "NotReadableError" || name === "TrackStartError" || name === "AbortError") {
+          return "The camera couldn't be opened. Another app may be using it: close that app and press “Try camera again”.";
+        }
+        const message = err && err.message ? err.message : String(err);
+        return `The camera couldn't start (${message}). Press “Try camera again”.`;
+      }
+
+      function waitForModel(activeTracker) {
+        const started = performance.now();
+        return new Promise((resolve) => {
+          const poll = () => {
+            if (tracker !== activeTracker) return resolve({ status: "cancelled", error: null });
+            const s = activeTracker.getStatus();
+            if (s.status !== "loading") return resolve(s);
+            if (performance.now() - started > MODEL_TIMEOUT_MS) {
+              return resolve({ status: "error", error: "the face model took too long to load" });
+            }
+            setTimeout(poll, 200);
+          };
+          poll();
+        });
+      }
+
+      async function startCamera() {
+        if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== "function") {
+          cameraState = "error";
+          statusOverride = { text: "This browser can't open a camera on this page (it needs https or localhost). You can still use the keyboard.", tone: "warn" };
+          syncButtons();
+          return;
+        }
+        teardownTracker();
+        statusOverride = null;
+        cameraState = "starting";
+        syncButtons();
+
+        const activeTracker = createGazeTracker({ video, landmarks: true });
+        tracker = activeTracker;
+        unsubscribers = [activeTracker.on("gaze", onGaze), activeTracker.on("landmarks", onLandmarks)];
+        try {
+          await activeTracker.start();
+        } catch (err) {
+          if (tracker !== activeTracker) return;
+          teardownTracker();
+          cameraState = "error";
+          statusOverride = { text: describeStartError(err), tone: "warn" };
+          syncButtons();
+          return;
+        }
+        if (tracker !== activeTracker) return;
+        cameraState = "loading";
+        syncButtons();
+
+        const model = await waitForModel(activeTracker);
+        if (model.status === "cancelled" || tracker !== activeTracker) return;
+        if (model.status === "error") {
+          teardownTracker();
+          cameraState = "error";
+          statusOverride = { text: `The face model failed to load (${model.error}). Check your connection and press “Try camera again”.`, tone: "warn" };
+          syncButtons();
+          return;
+        }
+        calibrated = false;
+        openCalibration("intro");
+      }
+
+      function stopCamera() {
+        teardownTracker();
+        cameraState = "off";
+        statusOverride = null;
+        syncButtons();
+      }
+
+      // ---- calibration ----
+
+      const CALIB_TEXT = {
+        intro: "First, a short calibration so the board knows where you look. Keep your head still and follow the yellow dot with your eyes. It takes about 15 seconds.",
+        failed: "Calibration didn't get enough clear looks at your eyes. Face the camera, make sure your face is evenly lit (no bright window behind you), and try again. You can also carry on without it, but choices will be less reliable.",
+      };
+
+      function openCalibration(mode) {
+        cameraState = "calibrating";
+        syncButtons();
+        selector.reset();
+        calibText.textContent = CALIB_TEXT[mode];
+        calibGo.textContent = mode === "failed" ? "Try again" : "Start calibration";
+        calibSkip.textContent = mode === "failed" ? "Use without calibration" : "Skip for now";
+        calibBox.hidden = false;
+        dotEl.hidden = true;
+        calibEl.hidden = false;
+        calibGo.focus();
+      }
+
+      function closeCalibration() {
+        calibEl.hidden = true;
+        dotEl.hidden = true;
+        if (tracker) cameraState = "running";
+        syncButtons();
+        resumeBoard();
+      }
+
+      async function runCalibration() {
+        const activeTracker = tracker;
+        if (!activeTracker) return closeCalibration();
+        calibBox.hidden = true;
+        dotEl.hidden = false;
+        let model = null;
+        try {
+          model = await activeTracker.calibrate(undefined, (point, index, total, phase) => {
+            dotEl.style.left = `${point.x * 100}vw`;
+            dotEl.style.top = `${point.y * 100}vh`;
+            dotEl.dataset.phase = phase;
+            setStatus(`Calibrating: dot ${index + 1} of ${total}${phase === "capture" ? ", hold your eyes on it" : ""}…`);
+          });
+        } catch {
+          model = null;
+        }
+        if (tracker !== activeTracker) return;
+        // calibrate() clears any earlier calibration before it starts, so a
+        // failed run leaves the tracker uncalibrated.
+        calibrated = Boolean(model);
+        if (!model) {
+          openCalibration("failed");
+          return;
+        }
+        const accuracy = Math.round(model.directionAccuracy * 100);
+        statusOverride = {
+          text: accuracy >= 75 ? `Calibrated (direction accuracy ${accuracy}%).` : `Calibrated, but direction accuracy was only ${accuracy}%. Consider recalibrating with better light.`,
+          tone: accuracy >= 75 ? "ok" : "warn",
+          until: performance.now() + 4000,
+        };
+        closeCalibration();
+      }
+
+      calibGo.addEventListener("click", runCalibration);
+      calibSkip.addEventListener("click", closeCalibration);
+
+      // ---- live camera status ----
+
+      function refreshStatus() {
+        const now = performance.now();
+        if (tracker && cameraState === "running" && tracker.getStatus().status === "error") {
+          const error = tracker.getStatus().error;
+          teardownTracker();
+          cameraState = "error";
+          statusOverride = { text: `The face tracker stopped (${error}). Press “Try camera again”.`, tone: "warn" };
+          syncButtons();
+        }
+        if (statusOverride && statusOverride.until && now > statusOverride.until) statusOverride = null;
+
+        const faceSeen = now - lastFaceAt < NO_FACE_AFTER_MS;
+        if (!faceSeen) clearMesh();
+        gazeReadout.textContent = cameraState === "running" && faceSeen && latestGaze ? `Eyes: ${latestGaze}` : "";
+
+        if (statusOverride) return setStatus(statusOverride.text, statusOverride.tone);
+        if (cameraState === "calibrating" && !calibBox.hidden) return setStatus("Ready to calibrate.");
+        if (cameraState === "calibrating") return;
+        if (cameraState === "off") return setStatus("Camera off. Press Start camera, or try it with the keyboard: hold ← or →.");
+        if (cameraState === "starting") return setStatus("Asking for the camera… allow it when your browser asks.");
+        if (cameraState === "loading") return setStatus("Loading the face model. The first time can take a few seconds…");
+        if (cameraState === "running" && !faceSeen) {
+          return setStatus("No face detected. Sit facing the camera with light on your face.", "warn");
+        }
+        if (cameraState === "running") {
+          return setStatus(calibrated ? "Tracking. Look left or right and hold to choose." : "Tracking without calibration. Press Recalibrate for better accuracy.", calibrated ? "ok" : "");
+        }
+      }
+      setInterval(refreshStatus, 250);
+
+      startBtn.addEventListener("click", startCamera);
+      stopBtn.addEventListener("click", stopCamera);
+      calibrateBtn.addEventListener("click", () => openCalibration("intro"));
+      window.addEventListener("pagehide", teardownTracker);
+
+      // ---- settings ----
+
+      function formatSeconds(ms) {
+        return `${(ms / 1000).toFixed(1)} s`;
+      }
+
+      function buildSettingsForm(values) {
+        dwellInput.min = String(DWELL_MIN_MS);
+        dwellInput.max = String(DWELL_MAX_MS);
+        dwellInput.value = String(values.dwellMs);
+        dwellOut.textContent = formatSeconds(values.dwellMs);
+        labelFields.replaceChildren();
+        for (const { node, depth } of listNodes(DEFAULT_TREE)) {
+          const label = document.createElement("label");
+          label.className = `depth-${depth}`;
+          const name = document.createElement("span");
+          name.className = "name";
+          name.textContent = isLeaf(node) ? `Phrase (default “${node.label}”)` : `Group (default “${node.label}”)`;
+          const input = document.createElement("input");
+          input.type = "text";
+          input.maxLength = 80;
+          input.dataset.id = node.id;
+          input.placeholder = node.label;
+          input.value = values.labels[node.id] ?? node.label;
+          label.append(name, input);
+          labelFields.append(label);
+        }
+      }
+
+      function readSettingsForm() {
+        const labels = {};
+        const defaults = new Map(listNodes(DEFAULT_TREE).map(({ node }) => [node.id, node.label]));
+        for (const input of labelFields.querySelectorAll("input[data-id]")) {
+          const value = input.value.replace(/\s+/g, " ").trim();
+          if (value && value !== defaults.get(input.dataset.id)) labels[input.dataset.id] = value;
+        }
+        const dwellMs = Math.min(DWELL_MAX_MS, Math.max(DWELL_MIN_MS, Number(dwellInput.value) || defaultSettings().dwellMs));
+        return { dwellMs, labels };
+      }
+
+      function applySettings(next) {
+        settings = next;
+        tree = applyLabels(DEFAULT_TREE, settings.labels);
+        selector.setDwellMs(settings.dwellMs);
+        selector.setBackMs(backMsFor(settings.dwellMs));
+        path = [];
+        renderBoard();
+      }
+
+      dwellInput.addEventListener("input", () => {
+        dwellOut.textContent = formatSeconds(Number(dwellInput.value));
+      });
+
+      settingsBtn.addEventListener("click", () => {
+        releaseManual();
+        buildSettingsForm(settings);
+        settingsNote.textContent = "";
+        settingsDialog.showModal();
+      });
+
+      $("settingsReset").addEventListener("click", () => buildSettingsForm(defaultSettings()));
+
+      settingsDialog.addEventListener("close", () => {
+        if (settingsDialog.returnValue === "save") {
+          const next = readSettingsForm();
+          applySettings(next);
+          if (!saveSettings(getStorage(), next)) {
+            statusOverride = { text: "Settings applied, but this browser won't let the page save them, so they last until you close the tab.", tone: "warn", until: performance.now() + 6000 };
+          }
+        }
+        settingsDialog.returnValue = "";
+        resumeBoard();
+      });
+
+      // ---- go ----
+
+      syncButtons();
+      renderBoard();
+      refreshStatus();
+    </script>
+  </body>
+</html>
