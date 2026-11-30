@@ -18,15 +18,19 @@
  *    blink frame) neither add progress nor reset it. Each step adds at
  *    most `maxStepMs`, and only a gap longer than `lostMs` (face gone)
  *    resets an in-progress dwell.
- *  - Optional "back": while armed and `backEnabled`, resting at center
- *    for `backMs` fires onBack.
+ *  - Optional "rest" action: while armed and rest is enabled, resting at
+ *    center for `restMs` fires onRest (the board uses it for "More
+ *    phrases" on Start and "back" deeper in). suspendRestUntilSide()
+ *    pauses it until the next left/right sample or allowRest() -- the
+ *    board uses that so someone simply resting their eyes can't be
+ *    flipped between screens (see index.html).
  *
  * Types live in dwell.d.ts next to this file.
  */
 
 const DEFAULTS = {
   dwellMs: 1500,
-  backMs: 4500,
+  restMs: 4500,
   centerHoldMs: 200,
   maxStepMs: 250,
   lostMs: 1200,
@@ -49,7 +53,7 @@ export function createDwellSelector(options = {}) {
     if (options[key] !== undefined) config[key] = positiveNumber(options[key], key);
   }
   const onSelect = options.onSelect ?? (() => {});
-  const onBack = options.onBack ?? (() => {});
+  const onRest = options.onRest ?? (() => {});
   const onChange = options.onChange ?? (() => {});
 
   // side: the side currently being dwelt on, or null.
@@ -57,18 +61,22 @@ export function createDwellSelector(options = {}) {
   let side = null;
   let dwellAccum = 0;
   let centerAccum = 0;
-  let backAccum = 0;
+  let restAccum = 0;
   let armed = true;
-  let backEnabled = false;
+  let restEnabled = false;
+  let restSuspended = false;
   let lastSampleAt = null;
   let lastDirection = null;
+
+  const restActive = () => restEnabled && !restSuspended && armed;
 
   function snapshot() {
     return {
       side,
       progress: side ? Math.min(1, dwellAccum / config.dwellMs) : 0,
       armed,
-      backProgress: backEnabled && armed ? Math.min(1, backAccum / config.backMs) : 0,
+      restAvailable: restActive(),
+      restProgress: restActive() ? Math.min(1, restAccum / config.restMs) : 0,
     };
   }
 
@@ -95,13 +103,13 @@ export function createDwellSelector(options = {}) {
         clearDwell();
         if (!armed) {
           armed = true;
-          backAccum = 0;
-        } else if (backEnabled) {
-          backAccum += continuing ? step : 0;
-          if (backAccum >= config.backMs) {
-            backAccum = 0;
+          restAccum = 0;
+        } else if (restActive()) {
+          restAccum += continuing ? step : 0;
+          if (restAccum >= config.restMs) {
+            restAccum = 0;
             onChange(snapshot());
-            onBack();
+            onRest();
             return;
           }
         }
@@ -110,8 +118,11 @@ export function createDwellSelector(options = {}) {
       return;
     }
 
+    // Any look at a side, even a glance too short to select, shows the
+    // person is active rather than resting.
+    restSuspended = false;
     centerAccum = 0;
-    backAccum = 0;
+    restAccum = 0;
     if (!armed) {
       onChange(snapshot());
       return;
@@ -139,7 +150,7 @@ export function createDwellSelector(options = {}) {
     if (lastSampleAt === null || nowMs - lastSampleAt <= config.lostMs) return;
     lastDirection = null;
     centerAccum = 0;
-    backAccum = 0;
+    restAccum = 0;
     if (side !== null) {
       clearDwell();
       onChange(snapshot());
@@ -147,11 +158,12 @@ export function createDwellSelector(options = {}) {
   }
 
   /** Clears all progress. `requireCenter` disarms selection until the
-   * next center return (used after the board changes under the user). */
+   * next center return (used after the board changes under the user).
+   * Leaves rest enabled/suspended as it was. */
   function reset({ requireCenter = false } = {}) {
     clearDwell();
     centerAccum = 0;
-    backAccum = 0;
+    restAccum = 0;
     lastSampleAt = null;
     lastDirection = null;
     armed = !requireCenter;
@@ -162,15 +174,27 @@ export function createDwellSelector(options = {}) {
     config.dwellMs = positiveNumber(ms, "dwellMs");
   }
 
-  function setBackMs(ms) {
-    config.backMs = positiveNumber(ms, "backMs");
+  function setRestMs(ms) {
+    config.restMs = positiveNumber(ms, "restMs");
   }
 
-  function setBackEnabled(enabled) {
-    backEnabled = Boolean(enabled);
-    backAccum = 0;
+  function setRestEnabled(enabled) {
+    restEnabled = Boolean(enabled);
+    restAccum = 0;
     onChange(snapshot());
   }
 
-  return { sample, tick, reset, setDwellMs, setBackMs, setBackEnabled, getState: snapshot };
+  function suspendRestUntilSide() {
+    restSuspended = true;
+    restAccum = 0;
+    onChange(snapshot());
+  }
+
+  function allowRest() {
+    if (!restSuspended) return;
+    restSuspended = false;
+    onChange(snapshot());
+  }
+
+  return { sample, tick, reset, setDwellMs, setRestMs, setRestEnabled, suspendRestUntilSide, allowRest, getState: snapshot };
 }

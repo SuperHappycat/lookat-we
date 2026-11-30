@@ -5,6 +5,8 @@ export interface BoardNode {
   label: string;
   /** Exactly two children (left, right) for a group; absent for a phrase. */
   children?: BoardNode[];
+  /** Reached by resting at center instead of a side (only the root has one). */
+  center?: BoardNode;
 }
 
 export interface BoardSettings {
@@ -23,6 +25,8 @@ export const DWELL_MIN_MS: number;
 export const DWELL_MAX_MS: number;
 export const DEFAULT_DWELL_MS: number;
 export const MAX_LABEL_LENGTH: number;
+/** Path step for a node's `center` child (0 = left, 1 = right). */
+export const CENTER: 2;
 export const DEFAULT_TREE: Readonly<BoardNode>;
 
 export function listNodes(tree?: BoardNode): { node: BoardNode; depth: number }[];
